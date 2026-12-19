@@ -112,6 +112,20 @@ func (w *Worker) resetStale(ctx context.Context) error {
 	return nil
 }
 
+// intervalDuration converts a stored check interval to a Duration,
+// clamping to avoid int64 overflow on hostile values (a negative
+// overflow would make every channel due on every tick).
+func intervalDuration(seconds int) time.Duration {
+	const maxSeconds = 30 * 24 * 60 * 60
+	if seconds < 0 {
+		seconds = 0
+	}
+	if seconds > maxSeconds {
+		seconds = maxSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // due reports whether a subscription should be checked at now.
 func due(lastChecked *string, interval time.Duration, now time.Time) bool {
 	if lastChecked == nil || *lastChecked == "" {
@@ -138,7 +152,7 @@ func (w *Worker) syncDue(ctx context.Context) {
 			return
 		}
 		if !due(ch.LastCheckedAt,
-			time.Duration(ch.CheckIntervalSeconds)*time.Second, now) {
+			intervalDuration(ch.CheckIntervalSeconds), now) {
 			continue
 		}
 		w.syncChannel(ctx, ch, "", model.JobKindCheck)
@@ -155,7 +169,7 @@ func (w *Worker) syncDue(ctx context.Context) {
 			return
 		}
 		if !due(pl.LastCheckedAt,
-			time.Duration(pl.CheckIntervalSeconds)*time.Second, now) {
+			intervalDuration(pl.CheckIntervalSeconds), now) {
 			continue
 		}
 		w.syncPlaylist(ctx, pl, "")
@@ -428,7 +442,11 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 		ytdlp.SanitizeName(channelName), ytdlp.SanitizeName(playlistName))
 	relPath := filepath.Join(relDir,
 		fmt.Sprintf("%02d_%s", v.Position, ytdlp.SanitizeName(v.Title)))
-	absPath := filepath.Join(w.downloadsDir, relPath)
+	absPath, ok := ytdlp.JoinUnder(w.downloadsDir, relPath)
+	if !ok {
+		w.markFailed(ctx, v, "refusing to write outside downloads dir")
+		return
+	}
 
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
 		w.markFailed(ctx, v, err.Error())
@@ -454,7 +472,22 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 		return
 	}
 
+	// Record the extension yt-dlp actually wrote. --merge-output-format
+	// requests webm, but a single-format fallback can produce another
+	// container; guessing wrong breaks delete and stats.
 	filePath := relPath + ".webm"
+	found := false
+	for _, ext := range []string{".webm", ".mkv", ".mp4", ".m4v", ".mov"} {
+		if _, err := os.Stat(filepath.Join(w.downloadsDir, relPath+ext)); err == nil {
+			filePath = relPath + ext
+			found = true
+			break
+		}
+	}
+	if !found {
+		w.log.Warn("download finished but no output file found",
+			"video", v.YtID, "expected", filePath)
+	}
 	if _, err := w.db.ExecContext(ctx,
 		"UPDATE videos SET status = ?, progress = 100, file_path = ?, "+
 			"error = '', downloaded_at = ? WHERE id = ?",
@@ -495,12 +528,14 @@ func (w *Worker) effectiveFormat(ctx context.Context, v model.Video) ytdlp.Forma
 }
 
 // markFailed requeues the video while attempts remain, else marks failed.
+// The status write outlives ctx: a cancelled download context must not
+// prevent the terminal state from being recorded.
 func (w *Worker) markFailed(ctx context.Context, v model.Video, msg string) {
 	status := model.StatusFailed
 	if v.Attempts < w.cfg.Worker.MaxAttempts {
 		status = model.StatusQueued
 	}
-	if _, err := w.db.ExecContext(ctx,
+	if _, err := w.db.ExecContext(context.WithoutCancel(ctx),
 		"UPDATE videos SET status = ?, progress = 0, error = ? WHERE id = ?",
 		status, msg, v.ID); err != nil {
 		w.log.Error("mark failed", "video", v.YtID, "err", err)

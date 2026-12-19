@@ -349,3 +349,111 @@ func TestDownloadRetryThenFail(t *testing.T) {
 		t.Errorf("error = %q, want it to contain boom", after.Error)
 	}
 }
+
+func TestResetStale(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	v := seedVideo(t, database, ch, "stuck", "Stuck Video", 1)
+
+	// Simulate a crash mid-download.
+	if _, err := database.Exec(
+		"UPDATE videos SET status = ?, progress = 50 WHERE id = ?",
+		model.StatusDownloading, v.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.resetStale(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	after := videoByID(t, database, v.ID)
+	if after.Status != model.StatusQueued {
+		t.Errorf("status = %q, want queued", after.Status)
+	}
+	if after.Progress != 0 {
+		t.Errorf("progress = %d, want 0", after.Progress)
+	}
+}
+
+func TestIntervalDuration(t *testing.T) {
+	const maxSeconds = 30 * 24 * 60 * 60
+	tests := []struct {
+		in   int
+		want time.Duration
+	}{
+		{0, 0},
+		{-1, 0},           // negative clamps to 0
+		{3600, time.Hour}, // normal
+		{maxSeconds, time.Duration(maxSeconds) * time.Second},
+		{maxSeconds + 1, time.Duration(maxSeconds) * time.Second}, // clamped
+	}
+	for _, tt := range tests {
+		if got := intervalDuration(tt.in); got != tt.want {
+			t.Errorf("intervalDuration(%d) = %v, want %v", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestDue(t *testing.T) {
+	now := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	hrs := func(n int) string {
+		return now.Add(-time.Duration(n) * time.Hour).Format(time.RFC3339)
+	}
+	s := hrs(2)
+
+	tests := []struct {
+		name      string
+		lastCheck *string
+		interval  time.Duration
+		want      bool
+	}{
+		{"never checked", nil, time.Hour, true},
+		{"empty timestamp", ptr(""), time.Hour, true},
+		{"unparseable timestamp", ptr("not-a-date"), time.Hour, true},
+		{"interval elapsed", &s, time.Hour, true},
+		{"boundary inclusive", ptr(hrs(1)), time.Hour, true},
+		{"interval not elapsed", &s, 3 * time.Hour, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := due(tt.lastCheck, tt.interval, now); got != tt.want {
+				t.Errorf("due() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+// The date filter cutoff is inclusive: a video published exactly on
+// dateAfter must be kept.
+func TestSyncDateFilterInclusive(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{
+		flat: map[string]*ytdlp.FlatMeta{
+			chURL: {Entries: []ytdlp.FlatEntry{
+				{ID: "before", URL: "https://w/before", Title: "Before"},
+				{ID: "exact", URL: "https://w/exact", Title: "Exact"},
+			}},
+		},
+		videos: map[string]*ytdlp.VideoMeta{
+			"https://w/before": {ID: "before", UploadDate: "20260114"},
+			"https://w/exact":  {ID: "exact", UploadDate: "20260115"},
+		},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	w.syncChannel(context.Background(), ch, "2026-01-15", "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos")
+	if len(videos) != 1 || videos[0].YtID != "exact" {
+		t.Fatalf("inclusive cutoff failed: %+v", videos)
+	}
+	if videos[0].PublishedAt != "20260115" {
+		t.Errorf("published_at = %q, want 20260115", videos[0].PublishedAt)
+	}
+}

@@ -86,7 +86,11 @@ func main() {
 	go func() {
 		defer close(workerDone)
 		if err := w.Run(ctx); err != nil {
+			// Run only returns an error before serving (resetStale,
+			// downloads dir); the app is non-functional without the
+			// worker, so fail loudly instead of limping on.
 			log.Error("worker", "err", err)
+			os.Exit(1)
 		}
 	}()
 

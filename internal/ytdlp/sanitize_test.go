@@ -84,10 +84,53 @@ func TestSanitizeName(t *testing.T) {
 				t.Errorf("length = %d, want <= 120", len([]rune(got)))
 			}
 		}},
+		{"percent becomes dash", "100% done", func(t *testing.T, got string) {
+			if got != "100- done" {
+				t.Errorf("got %q, want %q", got, "100- done")
+			}
+		}},
+		{"template expansion neutralized", "%(ext)s", func(t *testing.T, got string) {
+			if strings.Contains(got, "%") {
+				t.Errorf("percent survived in %q (yt-dlp template injection)", got)
+			}
+		}},
+		{"surrounding spaces trimmed", "  Hello   World  ", func(t *testing.T, got string) {
+			if got != "Hello World" {
+				t.Errorf("got %q, want %q", got, "Hello World")
+			}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.check(t, SanitizeName(tt.input))
+		})
+	}
+}
+
+func TestJoinUnder(t *testing.T) {
+	root := "/data/downloads"
+	tests := []struct {
+		name    string
+		elems   []string
+		wantOK  bool
+		wantAbs string
+	}{
+		{"inside", []string{"Channel", "Playlist", "01_x.webm"}, true,
+			"/data/downloads/Channel/Playlist/01_x.webm"},
+		{"traversal escape", []string{"../../etc/passwd"}, false, ""},
+		{"equals root", []string{"."}, false, ""},
+		{"parent", []string{".."}, false, ""},
+		{"sibling prefix lookalike", []string{"../downloads_evil/x"}, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, ok := JoinUnder(root, tt.elems...)
+			if ok != tt.wantOK {
+				t.Errorf("ok = %v, want %v (got %q)", ok, tt.wantOK, got)
+			}
+			if tt.wantOK && got != tt.wantAbs {
+				t.Errorf("got %q, want %q", got, tt.wantAbs)
+			}
 		})
 	}
 }

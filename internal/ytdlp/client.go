@@ -67,7 +67,8 @@ func (c *Client) FlatMetadata(ctx context.Context, url string) (*FlatMeta, error
 	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
 
-	out, err := c.run(ctx, []string{"-J", "--flat-playlist", "--no-warnings", url})
+	out, err := c.run(ctx, []string{"-J", "--flat-playlist", "--no-warnings",
+		"--", url})
 	if err != nil {
 		return nil, fmt.Errorf("flat metadata %s: %w", url, err)
 	}
@@ -87,7 +88,8 @@ func (c *Client) VideoMetadata(ctx context.Context, url string) (*VideoMeta, err
 	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
 	defer cancel()
 
-	out, err := c.run(ctx, []string{"-J", "--no-playlist", "--no-warnings", url})
+	out, err := c.run(ctx, []string{"-J", "--no-playlist", "--no-warnings",
+		"--", url})
 	if err != nil {
 		return nil, fmt.Errorf("video metadata %s: %w", url, err)
 	}
@@ -116,7 +118,9 @@ func (c *Client) Download(ctx context.Context, url, outPath string,
 	if opts.Subtitles {
 		args = append(args, "--write-subs", "--sub-langs", "en.*")
 	}
-	args = append(args, url)
+	// "--" terminates option parsing so the URL can never be read as a
+	// yt-dlp flag.
+	args = append(args, "--", url)
 
 	cmd := exec.CommandContext(ctx, c.bin, args...)
 	setProcGroup(cmd)

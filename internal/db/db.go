@@ -8,8 +8,7 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
-	_ "github.com/jackc/pgx/v5/stdlib" // postgres driver, registers as "pgx"
-	_ "modernc.org/sqlite"             // sqlite driver, registers as "sqlite"
+	_ "modernc.org/sqlite" // sqlite driver, registers as "sqlite"
 )
 
 // Open connects to the configured database. For sqlite the DSN is a file
@@ -28,7 +27,8 @@ func Open(driver, dsn string) (*sqlx.DB, error) {
 		dsn += "?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)"
 		sqlDB, err = sql.Open("sqlite", dsn)
 	case "postgres":
-		sqlDB, err = sql.Open("pgx", dsn)
+		// "pgxq" wraps pgx stdlib with ? -> $n placeholder rewriting.
+		sqlDB, err = sql.Open(pgxqDriverName, dsn)
 	default:
 		return nil, fmt.Errorf("unknown driver %q", driver)
 	}

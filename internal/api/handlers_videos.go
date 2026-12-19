@@ -1,15 +1,17 @@
 package api
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/psyonixmonroe/tubarr/internal/auth"
 	"github.com/psyonixmonroe/tubarr/internal/model"
+	"github.com/psyonixmonroe/tubarr/internal/ytdlp"
 )
 
 const videoSelectCols = `v.id, v.channel_id, v.playlist_id, v.yt_id, v.title,
@@ -103,7 +105,11 @@ func (s *Server) ownedVideo(c *gin.Context) (model.Video, bool) {
 	err := s.db.GetContext(c.Request.Context(), &v,
 		"SELECT "+videoSelectCols+videoSelectFrom+" WHERE v.id = ?", c.Param("id"))
 	if err != nil {
-		errJSON(c, http.StatusNotFound, "video not found")
+		if errors.Is(err, sql.ErrNoRows) {
+			errJSON(c, http.StatusNotFound, "video not found")
+		} else {
+			s.dbError(c, "load video", err)
+		}
 		return v, false
 	}
 	user := auth.CurrentUser(c)
@@ -126,8 +132,9 @@ func (s *Server) deleteVideo(c *gin.Context) {
 		return
 	}
 	if v.FilePath != "" {
-		full := filepath.Join(s.cfg.Downloads.Dir, v.FilePath)
-		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+		if full, inside := ytdlp.JoinUnder(s.cfg.Downloads.Dir, v.FilePath); !inside {
+			s.log.Warn("delete file outside downloads dir", "path", v.FilePath)
+		} else if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 			s.log.Warn("delete file", "path", full, "err", err)
 		}
 	}
@@ -258,8 +265,10 @@ func (s *Server) stats(c *gin.Context) {
 			if err := fileRows.Scan(&rel); err != nil {
 				continue
 			}
-			if fi, err := os.Stat(filepath.Join(s.cfg.Downloads.Dir, rel)); err == nil {
-				out.StorageBytes += fi.Size()
+			if full, inside := ytdlp.JoinUnder(s.cfg.Downloads.Dir, rel); inside {
+				if fi, err := os.Stat(full); err == nil {
+					out.StorageBytes += fi.Size()
+				}
 			}
 		}
 		fileRows.Close()

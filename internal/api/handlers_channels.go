@@ -43,6 +43,20 @@ type playlistDTO struct {
 	DoneCount  int `json:"done_count"`
 }
 
+// maxCheckIntervalSeconds clamps per-item check intervals (30 days) so a
+// hostile value cannot overflow time.Duration arithmetic in the worker.
+const maxCheckIntervalSeconds = 30 * 24 * 60 * 60
+
+func clampInterval(req, fallback int) int {
+	if req <= 0 {
+		req = fallback
+	}
+	if req > maxCheckIntervalSeconds {
+		return maxCheckIntervalSeconds
+	}
+	return req
+}
+
 func (s *Server) listChannels(c *gin.Context) {
 	user := auth.CurrentUser(c)
 	query := "SELECT * FROM channels"
@@ -51,7 +65,9 @@ func (s *Server) listChannels(c *gin.Context) {
 		query += " WHERE owner_id = ?"
 		args = append(args, user.ID)
 	}
-	query += " ORDER BY name COLLATE NOCASE"
+	// lower() instead of COLLATE NOCASE: portable across SQLite and
+	// Postgres.
+	query += " ORDER BY lower(name)"
 
 	var channels []model.Channel
 	if err := s.db.SelectContext(c.Request.Context(), &channels, query, args...); err != nil {
@@ -84,10 +100,8 @@ func (s *Server) createChannel(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "url must start with http")
 		return
 	}
-	interval := req.CheckIntervalSeconds
-	if interval <= 0 {
-		interval = int(s.cfg.Worker.DefaultCheckInterval.Seconds())
-	}
+	interval := clampInterval(req.CheckIntervalSeconds,
+		int(s.cfg.Worker.DefaultCheckInterval.Seconds()))
 	user := auth.CurrentUser(c)
 
 	ch := model.Channel{
@@ -124,10 +138,11 @@ func (s *Server) updateChannel(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "name and url are required")
 		return
 	}
-	interval := req.CheckIntervalSeconds
-	if interval <= 0 {
-		interval = ch.CheckIntervalSeconds
+	if !validURL(req.URL) {
+		errJSON(c, http.StatusBadRequest, "url must start with http")
+		return
 	}
+	interval := clampInterval(req.CheckIntervalSeconds, ch.CheckIntervalSeconds)
 	_, err := s.db.ExecContext(c.Request.Context(),
 		`UPDATE channels SET name = ?, url = ?, check_interval_seconds = ?,
 		 max_height = ?, format = ?, subtitles = ? WHERE id = ?`,
@@ -214,10 +229,8 @@ func (s *Server) createPlaylist(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "url must start with http")
 		return
 	}
-	interval := req.CheckIntervalSeconds
-	if interval <= 0 {
-		interval = int(s.cfg.Worker.DefaultCheckInterval.Seconds())
-	}
+	interval := clampInterval(req.CheckIntervalSeconds,
+		int(s.cfg.Worker.DefaultCheckInterval.Seconds()))
 	user := auth.CurrentUser(c)
 
 	pl := model.Playlist{
@@ -256,10 +269,11 @@ func (s *Server) updatePlaylist(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "name and url are required")
 		return
 	}
-	interval := req.CheckIntervalSeconds
-	if interval <= 0 {
-		interval = pl.CheckIntervalSeconds
+	if !validURL(req.URL) {
+		errJSON(c, http.StatusBadRequest, "url must start with http")
+		return
 	}
+	interval := clampInterval(req.CheckIntervalSeconds, pl.CheckIntervalSeconds)
 	_, err := s.db.ExecContext(c.Request.Context(),
 		`UPDATE playlists SET name = ?, url = ?, check_interval_seconds = ?,
 		 max_height = ?, format = ?, subtitles = ? WHERE id = ?`,
