@@ -227,7 +227,7 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 	pl := decode(t, data)
 	plID := pl["id"].(string)
 
-	res, data = e.req(t, c, "GET", "/api/channels/"+chID+"/playlists", nil)
+	_, data = e.req(t, c, "GET", "/api/channels/"+chID+"/playlists", nil)
 	var pls []map[string]any
 	json.Unmarshal(data, &pls)
 	if len(pls) != 1 || pls[0]["name"] != "Documentaries" {
@@ -280,7 +280,7 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 		t.Errorf("total = %v, want 2", vlist["total"])
 	}
 
-	res, data = e.req(t, c, "GET", "/api/videos?status=failed", nil)
+	_, data = e.req(t, c, "GET", "/api/videos?status=failed", nil)
 	vlist = decode(t, data)
 	if vlist["total"].(float64) != 1 {
 		t.Errorf("filtered total = %v, want 1", vlist["total"])
@@ -310,7 +310,7 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("stats: %d %s", res.StatusCode, data)
 	}
-	res, data = e.req(t, c, "GET", "/api/jobs", nil)
+	res, _ = e.req(t, c, "GET", "/api/jobs", nil)
 	if res.StatusCode != 200 {
 		t.Fatalf("jobs: %d", res.StatusCode)
 	}
@@ -351,7 +351,7 @@ func TestOwnershipEnforced(t *testing.T) {
 	chID := decode(t, data)["id"].(string)
 
 	// Bob sees no channels.
-	res, data = e.req(t, c2, "GET", "/api/channels", nil)
+	_, data = e.req(t, c2, "GET", "/api/channels", nil)
 	var bobChannels []map[string]any
 	json.Unmarshal(data, &bobChannels)
 	if len(bobChannels) != 0 {
@@ -370,7 +370,7 @@ func TestOwnershipEnforced(t *testing.T) {
 
 	// Bob cannot see or delete Alice's videos.
 	v := insertVideo(t, e.db, chID, "alicevid", "Alice Video", model.StatusDone)
-	res, data = e.req(t, c2, "GET", "/api/videos", nil)
+	_, data = e.req(t, c2, "GET", "/api/videos", nil)
 	vlist := decode(t, data)
 	if vlist["total"].(float64) != 0 {
 		t.Errorf("bob sees %v videos, want 0", vlist["total"])

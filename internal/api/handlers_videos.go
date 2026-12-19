@@ -254,7 +254,7 @@ func (s *Server) stats(c *gin.Context) {
 			out.Failed = n
 		}
 	}
-	rows.Close()
+	_ = rows.Close()
 
 	fileRows, err := s.db.QueryContext(ctx,
 		"SELECT file_path FROM videos WHERE status = ? AND file_path != ''",
@@ -271,15 +271,19 @@ func (s *Server) stats(c *gin.Context) {
 				}
 			}
 		}
-		fileRows.Close()
+		_ = fileRows.Close()
 	}
 
-	s.db.SelectContext(ctx, &out.RecentJobs,
+	if err := s.db.SelectContext(ctx, &out.RecentJobs,
 		`SELECT id, kind, ref_id, status, started_at, finished_at, error
-		 FROM download_jobs ORDER BY started_at DESC, id LIMIT 5`)
-	s.db.SelectContext(ctx, &out.RecentVideos,
+		 FROM download_jobs ORDER BY started_at DESC, id LIMIT 5`); err != nil {
+		s.log.Error("stats recent jobs", "err", err)
+	}
+	if err := s.db.SelectContext(ctx, &out.RecentVideos,
 		"SELECT "+videoSelectCols+videoSelectFrom+
-			" ORDER BY v.created_at DESC LIMIT 5")
+			" ORDER BY v.created_at DESC LIMIT 5"); err != nil {
+		s.log.Error("stats recent videos", "err", err)
+	}
 
 	c.JSON(http.StatusOK, out)
 }

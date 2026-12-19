@@ -33,19 +33,19 @@ func Migrate(db *sqlx.DB) error {
 	}
 	names, err := fs.Glob(migrationFS, "migrations/*.sql")
 	if err != nil {
-		rows.Close()
+		_ = rows.Close()
 		return err
 	}
 	sort.Strings(names)
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return err
 		}
 		applied[name] = true
 	}
-	rows.Close()
+	_ = rows.Close()
 	if err := rows.Err(); err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func Migrate(db *sqlx.DB) error {
 		}
 		for _, stmt := range splitStatements(string(content)) {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				tx.Rollback()
+				_ = tx.Rollback()
 				return fmt.Errorf("apply migration %s: %w", base, err)
 			}
 		}
@@ -74,7 +74,7 @@ func Migrate(db *sqlx.DB) error {
 			"INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
 			base, time.Now().UTC().Format(time.RFC3339),
 		); err != nil {
-			tx.Rollback()
+			_ = tx.Rollback()
 			return fmt.Errorf("record migration %s: %w", base, err)
 		}
 		if err := tx.Commit(); err != nil {

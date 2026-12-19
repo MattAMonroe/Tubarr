@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -426,6 +427,119 @@ func TestDue(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// blockingSource holds every Download call open until release is closed,
+// tracking how many ran concurrently.
+type blockingSource struct {
+	mu       sync.Mutex
+	inflight int
+	maxSeen  int
+	release  chan struct{}
+	started  chan string
+}
+
+func (s *blockingSource) FlatMetadata(context.Context, string) (*ytdlp.FlatMeta, error) {
+	return nil, fmt.Errorf("unused")
+}
+
+func (s *blockingSource) VideoMetadata(context.Context, string) (*ytdlp.VideoMeta, error) {
+	return nil, fmt.Errorf("unused")
+}
+
+func (s *blockingSource) Download(_ context.Context, url, _ string,
+	_ ytdlp.FormatOptions, _ func(int)) error {
+
+	s.mu.Lock()
+	s.inflight++
+	if s.inflight > s.maxSeen {
+		s.maxSeen = s.inflight
+	}
+	s.mu.Unlock()
+	s.started <- url
+	<-s.release
+	s.mu.Lock()
+	s.inflight--
+	s.mu.Unlock()
+	return nil
+}
+
+// The download pool must never exceed MaxConcurrent in-flight downloads
+// and must refill the queue as slots free up.
+func TestPoolRespectsMaxConcurrent(t *testing.T) {
+	database := testDB(t)
+	cfg := testConfig(t)
+	cfg.Worker.MaxConcurrent = 2
+	src := &blockingSource{
+		release: make(chan struct{}),
+		started: make(chan string, 8),
+	}
+	w := New(database, src, cfg,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ch := seedChannel(t, database, chURL)
+	seedVideo(t, database, ch, "v1", "One", 1)
+	seedVideo(t, database, ch, "v2", "Two", 2)
+	seedVideo(t, database, ch, "v3", "Three", 3)
+
+	ctx := context.Background()
+	w.fillQueue(ctx)
+
+	// Exactly MaxConcurrent downloads start; the third waits.
+	for i := 0; i < 2; i++ {
+		select {
+		case <-src.started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for download start")
+		}
+	}
+	var downloading, queued int
+	if err := database.Get(&downloading,
+		"SELECT COUNT(*) FROM videos WHERE status = ?",
+		model.StatusDownloading); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Get(&queued,
+		"SELECT COUNT(*) FROM videos WHERE status = ?",
+		model.StatusQueued); err != nil {
+		t.Fatal(err)
+	}
+	if downloading != 2 || queued != 1 {
+		t.Fatalf("downloading=%d queued=%d, want 2/1", downloading, queued)
+	}
+
+	// Release everything; once slots free, fillQueue picks up the third.
+	close(src.release)
+	deadline := time.Now().Add(5 * time.Second)
+	for w.inflight.Load() > 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	w.fillQueue(ctx)
+	select {
+	case <-src.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("queue did not refill after slots freed")
+	}
+
+	// All three finish as done.
+	var done int
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		if err := database.Get(&done,
+			"SELECT COUNT(*) FROM videos WHERE status = ?",
+			model.StatusDone); err != nil {
+			t.Fatal(err)
+		}
+		if done == 3 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if done != 3 {
+		t.Fatalf("done=%d, want 3", done)
+	}
+	if src.maxSeen > 2 {
+		t.Fatalf("max concurrency observed = %d, limit is 2", src.maxSeen)
+	}
+}
 
 // The date filter cutoff is inclusive: a video published exactly on
 // dateAfter must be kept.

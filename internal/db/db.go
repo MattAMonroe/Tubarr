@@ -46,7 +46,7 @@ func Open(driver, dsn string) (*sqlx.DB, error) {
 	db.SetConnMaxIdleTime(0)
 
 	if err := db.Ping(); err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("ping database: %w", err)
 	}
 	return db, nil

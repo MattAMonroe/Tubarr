@@ -1,0 +1,10 @@
+version: "2"
+
+linters:
+  exclusions:
+    rules:
+      # Unchecked Close/Rollback/Get in tests is noise; test helpers
+      # already t.Fatal on the errors that matter.
+      - path: _test\.go
+        linters:
+          - errcheck

@@ -55,7 +55,7 @@ func main() {
 		log.Error("database", "err", err)
 		os.Exit(1)
 	}
-	defer database.Close()
+	defer func() { _ = database.Close() }()
 
 	if err := db.Migrate(database); err != nil {
 		log.Error("migrate", "err", err)

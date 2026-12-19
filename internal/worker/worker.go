@@ -76,7 +76,9 @@ func (w *Worker) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			w.log.Info("worker stopping, resetting in-flight downloads")
-			w.resetStale(context.WithoutCancel(ctx))
+			if err := w.resetStale(context.WithoutCancel(ctx)); err != nil {
+				w.log.Error("reset stale on shutdown", "err", err)
+			}
 			return nil
 		case <-ticker.C:
 			w.safeTick(ctx)
@@ -345,7 +347,7 @@ func (w *Worker) existingYtIDs(ctx context.Context, channelID string) (map[strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]struct{}{}
 	for rows.Next() {
 		var id string
@@ -461,8 +463,9 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 			return
 		}
 		lastPct = pct
-		w.db.ExecContext(ctx, "UPDATE videos SET progress = ? WHERE id = ?",
-			pct, v.ID)
+		// Best-effort: a missed progress tick is not worth failing over.
+		_, _ = w.db.ExecContext(ctx,
+			"UPDATE videos SET progress = ? WHERE id = ?", pct, v.ID)
 	}
 
 	url := "https://www.youtube.com/watch?v=" + v.YtID

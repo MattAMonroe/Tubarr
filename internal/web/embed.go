@@ -26,13 +26,13 @@ func Handler() http.Handler {
 			path = "index.html"
 		}
 		if f, err := sub.Open(path); err == nil {
-			f.Close()
+			_ = f.Close()
 			fileServer.ServeHTTP(w, r)
 			return
 		}
 		if index, err := fs.ReadFile(sub, "index.html"); err == nil {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Write(index)
+			_, _ = w.Write(index)
 			return
 		}
 		http.NotFound(w, r)

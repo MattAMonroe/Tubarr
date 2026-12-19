@@ -143,8 +143,10 @@ func (c *Client) Download(ctx context.Context, url, outPath string,
 			continue
 		}
 		if m := progressRe.FindStringSubmatch(line); m != nil {
-			if pct, err := strconv.Atoi(m[1]); err == nil && pct >= 0 && pct <= 100 {
-				onProgress(pct)
+			// yt-dlp prints decimal percentages ("45.3%"); parse as float.
+			if f, err := strconv.ParseFloat(m[1], 64); err == nil &&
+				f >= 0 && f <= 100 {
+				onProgress(int(f))
 			}
 		}
 	}

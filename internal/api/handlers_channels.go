@@ -322,7 +322,7 @@ func countBy(c *gin.Context, s *Server, table, column string) map[string]int {
 		s.log.Error("count by", "table", table, "err", err)
 		return map[string]int{}
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]int{}
 	for rows.Next() {
 		var key string
@@ -357,7 +357,7 @@ func (s *Server) videoStats(c *gin.Context) videoStats {
 		s.log.Error("video stats", "err", err)
 		return st
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var channelID, playlistID, status string
 		var n int

@@ -20,7 +20,8 @@ Use Makefile targets, not raw commands:
 
 - `make build` - build server binary with embedded frontend
 - `make test` - Go tests, race detector on the worker package
-- `make lint` - golangci-lint plus frontend lint
+- `make lint` - go vet, gofmt check, and golangci-lint (config in
+  `.golangci.yml`; skipped when golangci-lint is not installed)
 - `make dev` - backend plus Vite dev server
 - `make docker` - build the container image
 
