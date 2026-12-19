@@ -17,7 +17,9 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tubarr ./cmd/tubarr
 
 FROM alpine:3.21
 RUN apk add --no-cache yt-dlp ffmpeg tzdata ca-certificates \
-    && adduser -D -u 10001 tubarr
+    && adduser -D -u 10001 tubarr \
+    && mkdir -p /data /config \
+    && chown -R 10001:10001 /data /config
 COPY --from=server /tubarr /usr/local/bin/tubarr
 USER tubarr
 WORKDIR /app

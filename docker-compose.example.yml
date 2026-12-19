@@ -5,6 +5,8 @@ services:
     ports:
       - "8080:8080"
     volumes:
+      # The container runs as uid 10001; make sure host dirs are writable:
+      #   sudo chown -R 10001:10001 ./data ./config
       - ./data:/data        # sqlite db + downloads
       - ./config:/config    # config.yaml (optional)
     environment:
