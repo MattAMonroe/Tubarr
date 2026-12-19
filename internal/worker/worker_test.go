@@ -1,0 +1,351 @@
+package worker
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jmoiron/sqlx"
+
+	"github.com/psyonixmonroe/tubarr/internal/config"
+	"github.com/psyonixmonroe/tubarr/internal/db"
+	"github.com/psyonixmonroe/tubarr/internal/model"
+	"github.com/psyonixmonroe/tubarr/internal/ytdlp"
+)
+
+// fakeSource implements MetadataSource with in-memory fixtures.
+type fakeSource struct {
+	flat    map[string]*ytdlp.FlatMeta
+	videos  map[string]*ytdlp.VideoMeta
+	dlErrs  map[string]error
+	gotOpts []ytdlp.FormatOptions
+}
+
+func (f *fakeSource) FlatMetadata(_ context.Context, url string) (*ytdlp.FlatMeta, error) {
+	if m, ok := f.flat[url]; ok {
+		return m, nil
+	}
+	return nil, fmt.Errorf("no flat meta for %s", url)
+}
+
+func (f *fakeSource) VideoMetadata(_ context.Context, url string) (*ytdlp.VideoMeta, error) {
+	if m, ok := f.videos[url]; ok {
+		return m, nil
+	}
+	return nil, fmt.Errorf("no video meta for %s", url)
+}
+
+func (f *fakeSource) Download(_ context.Context, url, outPath string,
+	opts ytdlp.FormatOptions, onProgress func(int)) error {
+	f.gotOpts = append(f.gotOpts, opts)
+	if err, ok := f.dlErrs[url]; ok {
+		return err
+	}
+	if onProgress != nil {
+		onProgress(50)
+		onProgress(100)
+	}
+	base := strings.TrimSuffix(outPath, ".%(ext)s")
+	if err := os.MkdirAll(filepath.Dir(base), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(base+".webm", []byte("fake video"), 0o644)
+}
+
+func testDB(t *testing.T) *sqlx.DB {
+	t.Helper()
+	database, err := db.Open("sqlite", filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := db.Migrate(database); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(
+		`INSERT INTO users (id, username, password_hash, role, created_at)
+		 VALUES ('owner-1', 'owner', 'x', 'admin', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	return database
+}
+
+func testConfig(t *testing.T) *config.Config {
+	t.Helper()
+	dir := t.TempDir()
+	return &config.Config{
+		Downloads: config.Downloads{Dir: dir},
+		Worker: config.Worker{
+			MaxConcurrent:        2,
+			MaxAttempts:          3,
+			DefaultCheckInterval: 6 * time.Hour,
+			PollInterval:         time.Second,
+		},
+	}
+}
+
+func newTestWorker(t *testing.T, database *sqlx.DB, src MetadataSource) *Worker {
+	t.Helper()
+	return New(database, src, testConfig(t),
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func seedChannel(t *testing.T, database *sqlx.DB, url string) model.Channel {
+	t.Helper()
+	ch := model.Channel{
+		ID:                   db.NewID(),
+		Name:                 "Test Channel",
+		URL:                  url,
+		OwnerID:              "owner-1",
+		CheckIntervalSeconds: 3600,
+		CreatedAt:            nowUTC(),
+	}
+	_, err := database.NamedExec(
+		`INSERT INTO channels (id, name, url, owner_id, check_interval_seconds,
+		 max_height, format, subtitles, created_at)
+		 VALUES (:id, :name, :url, :owner_id, :check_interval_seconds,
+		 0, '', 0, :created_at)`, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch
+}
+
+func seedVideo(t *testing.T, database *sqlx.DB, ch model.Channel,
+	ytID, title string, position int) model.Video {
+	t.Helper()
+	v := model.Video{
+		ID:        db.NewID(),
+		ChannelID: ch.ID,
+		YtID:      ytID,
+		Title:     title,
+		Position:  position,
+		Status:    model.StatusQueued,
+		CreatedAt: nowUTC(),
+	}
+	_, err := database.NamedExec(
+		`INSERT INTO videos (id, channel_id, playlist_id, yt_id, title, position,
+		 status, created_at)
+		 VALUES (:id, :channel_id, :playlist_id, :yt_id, :title, :position,
+		 :status, :created_at)`, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func videoByID(t *testing.T, database *sqlx.DB, id string) model.Video {
+	t.Helper()
+	var v model.Video
+	err := database.Get(&v,
+		`SELECT id, channel_id, playlist_id, yt_id, title, position, file_path,
+		 status, progress, attempts, error, published_at, downloaded_at, created_at
+		 FROM videos WHERE id = ?`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+const chURL = "https://www.youtube.com/@test/videos"
+
+// Channel feeds list newest first; positions must run oldest = 1.
+func TestSyncChannelPositions(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		chURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "c", URL: "https://w/c", Title: "Newest"},
+			{ID: "b", URL: "https://w/b", Title: "Middle"},
+			{ID: "a", URL: "https://w/a", Title: "Oldest"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	w.syncChannel(context.Background(), ch, "", "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos ORDER BY position")
+	if len(videos) != 3 {
+		t.Fatalf("got %d videos, want 3", len(videos))
+	}
+	want := []struct {
+		ytID, title string
+		pos         int
+	}{{"a", "Oldest", 1}, {"b", "Middle", 2}, {"c", "Newest", 3}}
+	for i, v := range videos {
+		if v.YtID != want[i].ytID || v.Position != want[i].pos {
+			t.Errorf("video %d = (%s, %d), want (%s, %d)",
+				i, v.YtID, v.Position, want[i].ytID, want[i].pos)
+		}
+		if v.PlaylistID != nil {
+			t.Error("channel videos must have NULL playlist_id (Uploads)")
+		}
+		if v.Status != model.StatusQueued {
+			t.Errorf("status = %q, want queued", v.Status)
+		}
+	}
+}
+
+func TestSyncDedupes(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		chURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "a", URL: "https://w/a", Title: "A"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	w.syncChannel(context.Background(), ch, "", "")
+	w.syncChannel(context.Background(), ch, "", "")
+
+	var count int
+	database.Get(&count, "SELECT COUNT(*) FROM videos")
+	if count != 1 {
+		t.Fatalf("count = %d after two syncs, want 1", count)
+	}
+}
+
+func TestSyncDateFilter(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{
+		flat: map[string]*ytdlp.FlatMeta{
+			chURL: {Entries: []ytdlp.FlatEntry{
+				{ID: "old", URL: "https://w/old", Title: "Old"},
+				{ID: "new", URL: "https://w/new", Title: "New"},
+			}},
+		},
+		videos: map[string]*ytdlp.VideoMeta{
+			"https://w/old": {ID: "old", UploadDate: "20260110"},
+			"https://w/new": {ID: "new", UploadDate: "20260120"},
+		},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	w.syncChannel(context.Background(), ch, "2026-01-15", "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos")
+	if len(videos) != 1 || videos[0].YtID != "new" {
+		t.Fatalf("date filter failed: %+v", videos)
+	}
+}
+
+func TestSyncPlaylistPositions(t *testing.T) {
+	database := testDB(t)
+	plURL := "https://www.youtube.com/playlist?list=PL1"
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		plURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "p1", URL: "https://w/p1", Title: "First"},
+			{ID: "p2", URL: "https://w/p2", Title: "Second"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	pl := model.Playlist{
+		ID: db.NewID(), ChannelID: ch.ID, Name: "PL", URL: plURL,
+		OwnerID: "owner-1", CheckIntervalSeconds: 3600, CreatedAt: nowUTC(),
+	}
+	_, err := database.NamedExec(
+		`INSERT INTO playlists (id, channel_id, name, url, owner_id,
+		 check_interval_seconds, max_height, format, subtitles, created_at)
+		 VALUES (:id, :channel_id, :name, :url, :owner_id,
+		 :check_interval_seconds, 0, '', 0, :created_at)`, pl)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w.syncPlaylist(context.Background(), pl, "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos ORDER BY position")
+	if len(videos) != 2 {
+		t.Fatalf("got %d videos, want 2", len(videos))
+	}
+	if videos[0].Position != 1 || videos[0].YtID != "p1" {
+		t.Errorf("first = (%s, %d), want (p1, 1)", videos[0].YtID, videos[0].Position)
+	}
+	if videos[0].PlaylistID == nil || *videos[0].PlaylistID != pl.ID {
+		t.Error("playlist videos must carry playlist_id")
+	}
+}
+
+func TestDownloadSuccess(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{}, dlErrs: map[string]error{}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	ch.MaxHeight = 1080
+	database.Exec("UPDATE channels SET max_height = 1080 WHERE id = ?", ch.ID)
+	v := seedVideo(t, database, ch, "abc123", "Some Title", 1)
+
+	got, ok := w.claimNext(context.Background())
+	if !ok {
+		t.Fatal("claimNext found nothing")
+	}
+	w.executeDownload(context.Background(), got)
+
+	after := videoByID(t, database, v.ID)
+	if after.Status != model.StatusDone {
+		t.Fatalf("status = %q, want done (err path?)", after.Status)
+	}
+	wantPath := filepath.Join("Test Channel", "Uploads", "01_Some Title.webm")
+	if after.FilePath != wantPath {
+		t.Errorf("file_path = %q, want %q", after.FilePath, wantPath)
+	}
+	if after.Progress != 100 {
+		t.Errorf("progress = %d, want 100", after.Progress)
+	}
+	if len(src.gotOpts) != 1 || src.gotOpts[0].MaxHeight != 1080 {
+		t.Errorf("format opts = %+v, want MaxHeight 1080", src.gotOpts)
+	}
+	// File must exist on disk under the downloads dir.
+	full := filepath.Join(w.downloadsDir, wantPath)
+	if _, err := os.Stat(full); err != nil {
+		t.Errorf("downloaded file missing: %v", err)
+	}
+}
+
+func TestDownloadRetryThenFail(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{
+		flat:   map[string]*ytdlp.FlatMeta{},
+		dlErrs: map[string]error{"https://www.youtube.com/watch?v=bad": fmt.Errorf("boom")},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	v := seedVideo(t, database, ch, "bad", "Bad Video", 1)
+
+	ctx := context.Background()
+	// max_attempts = 3: attempts 1 and 2 requeue, attempt 3 fails.
+	for attempt := 1; attempt <= 2; attempt++ {
+		got, ok := w.claimNext(ctx)
+		if !ok {
+			t.Fatalf("claim %d found nothing", attempt)
+		}
+		w.executeDownload(ctx, got)
+		if s := videoByID(t, database, v.ID).Status; s != model.StatusQueued {
+			t.Fatalf("attempt %d: status = %q, want queued", attempt, s)
+		}
+	}
+	got, ok := w.claimNext(ctx)
+	if !ok {
+		t.Fatal("third claim found nothing")
+	}
+	w.executeDownload(ctx, got)
+	after := videoByID(t, database, v.ID)
+	if after.Status != model.StatusFailed {
+		t.Fatalf("status = %q, want failed", after.Status)
+	}
+	if !strings.Contains(after.Error, "boom") {
+		t.Errorf("error = %q, want it to contain boom", after.Error)
+	}
+}

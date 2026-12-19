@@ -1,0 +1,521 @@
+// Package worker runs the periodic channel/playlist checks and the
+// bounded-concurrency download queue.
+package worker
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/jmoiron/sqlx"
+
+	"github.com/psyonixmonroe/tubarr/internal/config"
+	"github.com/psyonixmonroe/tubarr/internal/db"
+	"github.com/psyonixmonroe/tubarr/internal/model"
+	"github.com/psyonixmonroe/tubarr/internal/ytdlp"
+)
+
+// MetadataSource is the yt-dlp surface the worker needs. *ytdlp.Client
+// satisfies it; tests substitute a fake.
+type MetadataSource interface {
+	FlatMetadata(ctx context.Context, url string) (*ytdlp.FlatMeta, error)
+	VideoMetadata(ctx context.Context, url string) (*ytdlp.VideoMeta, error)
+	Download(ctx context.Context, url, outPath string,
+		opts ytdlp.FormatOptions, onProgress func(pct int)) error
+}
+
+type Worker struct {
+	db           *sqlx.DB
+	src          MetadataSource
+	cfg          *config.Config
+	log          *slog.Logger
+	downloadsDir string
+
+	inflight atomic.Int32
+	ticking  atomic.Bool
+	done     chan struct{} // download completions
+}
+
+func New(database *sqlx.DB, src MetadataSource, cfg *config.Config,
+	log *slog.Logger) *Worker {
+	return &Worker{
+		db:           database,
+		src:          src,
+		cfg:          cfg,
+		log:          log,
+		downloadsDir: cfg.Downloads.Dir,
+		done:         make(chan struct{}, cfg.Worker.MaxConcurrent),
+	}
+}
+
+// Run blocks until ctx is cancelled. It resets stale downloads, then on
+// every tick syncs due subscriptions and fills the download queue.
+func (w *Worker) Run(ctx context.Context) error {
+	if err := w.resetStale(ctx); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(w.downloadsDir, 0o755); err != nil {
+		return fmt.Errorf("create downloads dir: %w", err)
+	}
+
+	ticker := time.NewTicker(w.cfg.Worker.PollInterval)
+	defer ticker.Stop()
+
+	w.log.Info("worker started",
+		"poll_interval", w.cfg.Worker.PollInterval.String(),
+		"max_concurrent", w.cfg.Worker.MaxConcurrent)
+
+	for {
+		select {
+		case <-ctx.Done():
+			w.log.Info("worker stopping, resetting in-flight downloads")
+			w.resetStale(context.WithoutCancel(ctx))
+			return nil
+		case <-ticker.C:
+			w.safeTick(ctx)
+		case <-w.done:
+			w.fillQueue(ctx)
+		}
+	}
+}
+
+func (w *Worker) safeTick(ctx context.Context) {
+	if !w.ticking.CompareAndSwap(false, true) {
+		return // previous tick still running
+	}
+	go func() {
+		defer w.ticking.Store(false)
+		w.syncDue(ctx)
+		w.fillQueue(ctx)
+	}()
+}
+
+// resetStale returns videos stuck in "downloading" (crash or shutdown) to
+// the queue. yt-dlp .part files make re-downloads safe.
+func (w *Worker) resetStale(ctx context.Context) error {
+	res, err := w.db.ExecContext(ctx,
+		"UPDATE videos SET status = ?, progress = 0 WHERE status = ?",
+		model.StatusQueued, model.StatusDownloading)
+	if err != nil {
+		return fmt.Errorf("reset stale downloads: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		w.log.Info("reset stale downloads", "count", n)
+	}
+	return nil
+}
+
+// due reports whether a subscription should be checked at now.
+func due(lastChecked *string, interval time.Duration, now time.Time) bool {
+	if lastChecked == nil || *lastChecked == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, *lastChecked)
+	if err != nil {
+		return true
+	}
+	return !now.Before(t.Add(interval))
+}
+
+func (w *Worker) syncDue(ctx context.Context) {
+	now := time.Now().UTC()
+
+	var channels []model.Channel
+	if err := w.db.SelectContext(ctx, &channels,
+		"SELECT * FROM channels ORDER BY created_at"); err != nil {
+		w.log.Error("list channels", "err", err)
+		return
+	}
+	for _, ch := range channels {
+		if ctx.Err() != nil {
+			return
+		}
+		if !due(ch.LastCheckedAt,
+			time.Duration(ch.CheckIntervalSeconds)*time.Second, now) {
+			continue
+		}
+		w.syncChannel(ctx, ch, "", model.JobKindCheck)
+	}
+
+	var playlists []model.Playlist
+	if err := w.db.SelectContext(ctx, &playlists,
+		"SELECT * FROM playlists ORDER BY created_at"); err != nil {
+		w.log.Error("list playlists", "err", err)
+		return
+	}
+	for _, pl := range playlists {
+		if ctx.Err() != nil {
+			return
+		}
+		if !due(pl.LastCheckedAt,
+			time.Duration(pl.CheckIntervalSeconds)*time.Second, now) {
+			continue
+		}
+		w.syncPlaylist(ctx, pl, "")
+	}
+}
+
+// TriggerChannelDownload starts an immediate channel sync in the
+// background, optionally filtered to videos published on or after
+// dateAfter (YYYY-MM-DD, empty = no filter). Returns the job ID.
+func (w *Worker) TriggerChannelDownload(channel model.Channel, dateAfter string) string {
+	job := w.createJob(model.JobKindChannelDownload, channel.ID)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		w.syncChannel(ctx, channel, dateAfter, job.ID)
+	}()
+	return job.ID
+}
+
+// TriggerPlaylistDownload starts an immediate playlist sync in the
+// background. Returns the job ID.
+func (w *Worker) TriggerPlaylistDownload(pl model.Playlist) string {
+	job := w.createJob(model.JobKindPlaylistDownload, pl.ID)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		w.syncPlaylist(ctx, pl, job.ID)
+	}()
+	return job.ID
+}
+
+// syncChannel enumerates the channel and queues videos not yet known.
+// dateAfter, when set, requires a full metadata fetch per candidate to
+// read upload_date; periodic checks pass "" and skip those fetches.
+func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
+	dateAfter, jobID string) {
+
+	if jobID == "" {
+		jobID = w.createJob(model.JobKindCheck, ch.ID).ID
+	}
+	w.logJob(jobID, "info", fmt.Sprintf("checking channel %q", ch.Name))
+
+	flat, err := w.src.FlatMetadata(ctx, ch.URL)
+	if err != nil {
+		w.failJob(jobID, err.Error())
+		w.log.Error("channel check failed", "channel", ch.Name, "err", err)
+		return // last_checked_at untouched: retry next tick
+	}
+
+	existing, err := w.existingYtIDs(ctx, ch.ID)
+	if err != nil {
+		w.failJob(jobID, err.Error())
+		return
+	}
+
+	cutoff := strings.ReplaceAll(dateAfter, "-", "") // YYYYMMDD
+	total := len(flat.Entries)
+	inserted := 0
+
+	for i, entry := range flat.Entries {
+		if ctx.Err() != nil {
+			w.failJob(jobID, "cancelled")
+			return
+		}
+		if _, seen := existing[entry.ID]; seen {
+			continue
+		}
+		// Channel feeds list newest first; oldest video gets position 1.
+		position := total - i
+
+		publishedAt := ""
+		if cutoff != "" {
+			meta, err := w.src.VideoMetadata(ctx, entry.URL)
+			if err != nil {
+				w.logJob(jobID, "warn",
+					fmt.Sprintf("metadata %s: %v", entry.ID, err))
+				continue
+			}
+			if meta.UploadDate < cutoff {
+				continue
+			}
+			publishedAt = meta.UploadDate
+			if meta.Title != "" {
+				entry.Title = meta.Title
+			}
+		}
+
+		res, err := w.db.ExecContext(ctx, insertVideoSQL,
+			db.NewID(), ch.ID, nil, entry.ID, entry.Title, position,
+			publishedAt, nowUTC())
+		if err != nil {
+			if isUniqueViolation(err) {
+				continue // raced with another sync
+			}
+			w.failJob(jobID, err.Error())
+			return
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted++
+			existing[entry.ID] = struct{}{}
+		}
+	}
+
+	w.setLastChecked(ctx, "channels", ch.ID)
+	w.doneJob(jobID, fmt.Sprintf("found %d new videos", inserted))
+	w.log.Info("channel check done",
+		"channel", ch.Name, "new", inserted, "total_listed", total)
+}
+
+// syncPlaylist enumerates a playlist; position is the entry's order in
+// the playlist (1-based).
+func (w *Worker) syncPlaylist(ctx context.Context, pl model.Playlist,
+	jobID string) {
+
+	if jobID == "" {
+		jobID = w.createJob(model.JobKindCheck, pl.ID).ID
+	}
+	w.logJob(jobID, "info", fmt.Sprintf("checking playlist %q", pl.Name))
+
+	flat, err := w.src.FlatMetadata(ctx, pl.URL)
+	if err != nil {
+		w.failJob(jobID, err.Error())
+		w.log.Error("playlist check failed", "playlist", pl.Name, "err", err)
+		return
+	}
+
+	existing, err := w.existingYtIDs(ctx, pl.ChannelID)
+	if err != nil {
+		w.failJob(jobID, err.Error())
+		return
+	}
+
+	inserted := 0
+	for i, entry := range flat.Entries {
+		if ctx.Err() != nil {
+			w.failJob(jobID, "cancelled")
+			return
+		}
+		if _, seen := existing[entry.ID]; seen {
+			continue
+		}
+		position := i + 1
+		res, err := w.db.ExecContext(ctx, insertVideoSQL,
+			db.NewID(), pl.ChannelID, &pl.ID, entry.ID, entry.Title,
+			position, "", nowUTC())
+		if err != nil {
+			if isUniqueViolation(err) {
+				continue
+			}
+			w.failJob(jobID, err.Error())
+			return
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted++
+			existing[entry.ID] = struct{}{}
+		}
+	}
+
+	w.setLastChecked(ctx, "playlists", pl.ID)
+	w.doneJob(jobID, fmt.Sprintf("found %d new videos", inserted))
+	w.log.Info("playlist check done",
+		"playlist", pl.Name, "new", inserted, "total_listed", len(flat.Entries))
+}
+
+const insertVideoSQL = `INSERT INTO videos
+	(id, channel_id, playlist_id, yt_id, title, position, published_at, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT (yt_id) DO NOTHING`
+
+func (w *Worker) existingYtIDs(ctx context.Context, channelID string) (map[string]struct{}, error) {
+	rows, err := w.db.QueryContext(ctx,
+		"SELECT yt_id FROM videos WHERE channel_id = ?", channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]struct{}{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+func (w *Worker) setLastChecked(ctx context.Context, table, id string) {
+	if _, err := w.db.ExecContext(ctx,
+		"UPDATE "+table+" SET last_checked_at = ? WHERE id = ?",
+		nowUTC(), id); err != nil {
+		w.log.Error("update last_checked_at", "table", table, "err", err)
+	}
+}
+
+// fillQueue claims queued videos until the concurrency limit is reached.
+func (w *Worker) fillQueue(ctx context.Context) {
+	for int(w.inflight.Load()) < w.cfg.Worker.MaxConcurrent {
+		v, ok := w.claimNext(ctx)
+		if !ok {
+			return
+		}
+		w.inflight.Add(1)
+		go func(v model.Video) {
+			defer func() {
+				w.inflight.Add(-1)
+				w.done <- struct{}{}
+			}()
+			w.executeDownload(ctx, v)
+		}(v)
+	}
+}
+
+// claimNext atomically moves one queued video to downloading. The
+// status-guarded UPDATE makes double-claims harmless on both databases.
+func (w *Worker) claimNext(ctx context.Context) (model.Video, bool) {
+	for attempt := 0; attempt < 8; attempt++ {
+		var v model.Video
+		err := w.db.GetContext(ctx, &v, videoSelectSQL+
+			" WHERE status = ? ORDER BY created_at LIMIT 1", model.StatusQueued)
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.Video{}, false
+		}
+		if err != nil {
+			w.log.Error("claim select", "err", err)
+			return model.Video{}, false
+		}
+		res, err := w.db.ExecContext(ctx,
+			"UPDATE videos SET status = ?, attempts = attempts + 1 "+
+				"WHERE id = ? AND status = ?",
+			model.StatusDownloading, v.ID, model.StatusQueued)
+		if err != nil {
+			w.log.Error("claim update", "err", err)
+			return model.Video{}, false
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			v.Status = model.StatusDownloading
+			v.Attempts++
+			return v, true
+		}
+	}
+	return model.Video{}, false
+}
+
+const videoSelectSQL = `SELECT id, channel_id, playlist_id, yt_id, title,
+	position, file_path, status, progress, attempts, error, published_at,
+	downloaded_at, created_at FROM videos`
+
+func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
+	var channelName string
+	if err := w.db.GetContext(ctx, &channelName,
+		"SELECT name FROM channels WHERE id = ?", v.ChannelID); err != nil {
+		w.log.Error("download: load channel", "video", v.YtID, "err", err)
+		w.markFailed(ctx, v, err.Error())
+		return
+	}
+	playlistName := model.UploadsFolder
+	if v.PlaylistID != nil {
+		if err := w.db.GetContext(ctx, &playlistName,
+			"SELECT name FROM playlists WHERE id = ?", *v.PlaylistID); err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				w.log.Error("download: load playlist", "err", err)
+			}
+			// Missing playlist: fall back to Uploads folder.
+			playlistName = model.UploadsFolder
+		}
+	}
+
+	relDir := filepath.Join(
+		ytdlp.SanitizeName(channelName), ytdlp.SanitizeName(playlistName))
+	relPath := filepath.Join(relDir,
+		fmt.Sprintf("%02d_%s", v.Position, ytdlp.SanitizeName(v.Title)))
+	absPath := filepath.Join(w.downloadsDir, relPath)
+
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		w.markFailed(ctx, v, err.Error())
+		return
+	}
+
+	opts := w.effectiveFormat(ctx, v)
+
+	lastPct := -1
+	onProgress := func(pct int) {
+		if pct/5 == lastPct/5 {
+			return
+		}
+		lastPct = pct
+		w.db.ExecContext(ctx, "UPDATE videos SET progress = ? WHERE id = ?",
+			pct, v.ID)
+	}
+
+	url := "https://www.youtube.com/watch?v=" + v.YtID
+	err := w.src.Download(ctx, url, absPath+".%(ext)s", opts, onProgress)
+	if err != nil {
+		w.markFailed(ctx, v, err.Error())
+		return
+	}
+
+	filePath := relPath + ".webm"
+	if _, err := w.db.ExecContext(ctx,
+		"UPDATE videos SET status = ?, progress = 100, file_path = ?, "+
+			"error = '', downloaded_at = ? WHERE id = ?",
+		model.StatusDone, filePath, nowUTC(), v.ID); err != nil {
+		w.log.Error("mark done", "video", v.YtID, "err", err)
+	}
+	w.log.Info("download complete", "video", v.Title, "path", filePath)
+}
+
+// effectiveFormat resolves download settings for a video: the owning
+// playlist's settings when it belongs to one, otherwise the channel's.
+func (w *Worker) effectiveFormat(ctx context.Context, v model.Video) ytdlp.FormatOptions {
+	var (
+		row struct {
+			MaxHeight int    `db:"max_height"`
+			Format    string `db:"format"`
+			Subtitles bool   `db:"subtitles"`
+		}
+		err error
+	)
+	if v.PlaylistID != nil {
+		err = w.db.GetContext(ctx, &row,
+			"SELECT max_height, format, subtitles FROM playlists WHERE id = ?",
+			*v.PlaylistID)
+	} else {
+		err = w.db.GetContext(ctx, &row,
+			"SELECT c.max_height, c.format, c.subtitles FROM videos v "+
+				"JOIN channels c ON c.id = v.channel_id WHERE v.id = ?", v.ID)
+	}
+	if err != nil {
+		w.log.Error("resolve format settings", "video", v.YtID, "err", err)
+	}
+	return ytdlp.FormatOptions{
+		MaxHeight: row.MaxHeight,
+		Format:    row.Format,
+		Subtitles: row.Subtitles,
+	}
+}
+
+// markFailed requeues the video while attempts remain, else marks failed.
+func (w *Worker) markFailed(ctx context.Context, v model.Video, msg string) {
+	status := model.StatusFailed
+	if v.Attempts < w.cfg.Worker.MaxAttempts {
+		status = model.StatusQueued
+	}
+	if _, err := w.db.ExecContext(ctx,
+		"UPDATE videos SET status = ?, progress = 0, error = ? WHERE id = ?",
+		status, msg, v.ID); err != nil {
+		w.log.Error("mark failed", "video", v.YtID, "err", err)
+	}
+	w.log.Error("download failed", "video", v.Title, "attempts", v.Attempts,
+		"status", status, "err", msg)
+}
+
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") ||
+		strings.Contains(msg, "duplicate key value")
+}
+
+func nowUTC() string { return time.Now().UTC().Format(time.RFC3339) }

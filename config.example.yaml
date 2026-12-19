@@ -1,0 +1,42 @@
+# Tubarr configuration.
+#
+# Every key can also be set with a TUBARR_-prefixed environment variable,
+# e.g. TUBARR_DATABASE_DSN, TUBARR_WORKER_MAX_CONCURRENT, TUBARR_APP_PORT.
+# Dots in key names become underscores.
+
+app:
+  port: 8080
+
+database:
+  # sqlite (default) or postgres
+  driver: sqlite
+  # sqlite: file path (parent dirs are created). postgres: full URL.
+  dsn: ./data/tubarr.db
+  # dsn: postgres://tubarr:secret@localhost:5432/tubarr?sslmode=disable
+
+downloads:
+  # Root folder for ChannelName/PlaylistName/Index_Name.webm
+  dir: ./downloads
+
+ytdlp:
+  path: yt-dlp
+
+worker:
+  # Simultaneous downloads. 1 is the safe default.
+  max_concurrent: 1
+  # Fallback check interval for items that do not override it.
+  default_check_interval: 6h
+  # How often the scheduler runs.
+  poll_interval: 30s
+  # Attempts before a video is marked failed.
+  max_attempts: 3
+
+auth:
+  # Allow anyone to register once the first account exists. The first
+  # account is always creatable (bootstrap admin).
+  open_registration: false
+  # Session cookie lifetime.
+  session_ttl: 168h
+  # 32+ random bytes, hex or base64. Generated randomly when empty,
+  # which logs everyone out on restart.
+  session_secret: ""

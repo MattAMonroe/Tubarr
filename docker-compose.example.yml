@@ -1,0 +1,16 @@
+services:
+  tubarr:
+    build: .
+    image: tubarr:latest
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data        # sqlite db + downloads
+      - ./config:/config    # config.yaml (optional)
+    environment:
+      # Required in production: persists sessions across restarts.
+      TUBARR_AUTH_SESSION_SECRET: "change-me-to-a-long-random-string"
+      # Postgres instead of the bundled sqlite:
+      # TUBARR_DATABASE_DRIVER: postgres
+      # TUBARR_DATABASE_DSN: postgres://tubarr:secret@db:5432/tubarr?sslmode=disable
+    restart: unless-stopped

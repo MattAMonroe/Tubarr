@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1
+
+FROM node:22-alpine AS client
+WORKDIR /build
+COPY react-client/package.json react-client/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY react-client/ ./
+RUN npm run build
+
+FROM golang:1.26-alpine AS server
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+COPY --from=client /build/dist ./internal/web/dist
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tubarr ./cmd/tubarr
+
+FROM alpine:3.21
+RUN apk add --no-cache yt-dlp ffmpeg tzdata ca-certificates \
+    && adduser -D -u 10001 tubarr
+COPY --from=server /tubarr /usr/local/bin/tubarr
+USER tubarr
+WORKDIR /app
+VOLUME ["/data", "/config"]
+ENV TUBARR_DATABASE_DRIVER=sqlite \
+    TUBARR_DATABASE_DSN=/data/tubarr.db \
+    TUBARR_DOWNLOADS_DIR=/data/downloads \
+    TUBARR_APP_PORT=8080
+EXPOSE 8080
+ENTRYPOINT ["tubarr"]
+CMD ["-config", "/config/config.yaml"]

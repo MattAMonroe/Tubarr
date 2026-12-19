@@ -24,6 +24,10 @@ npm-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# Embedded frontend build output (keep the .gitkeep placeholder)
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+
 # Env and secrets
 .env
 .env.*

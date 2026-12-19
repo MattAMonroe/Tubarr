@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-cream text-ink font-sans antialiased;
+  }
+  ::selection {
+    @apply bg-red text-cream;
+  }
+}
+
+@layer components {
+  .label-caps {
+    @apply text-[11px] font-bold uppercase tracking-caps text-smoke;
+  }
+  .label-caps-ink {
+    @apply text-[11px] font-bold uppercase tracking-caps text-ink;
+  }
+  /* Constructivist diagonal wedge accent. */
+  .diag-wedge {
+    clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
+  }
+  .diag-corner {
+    clip-path: polygon(100% 0, 100% 100%, 0 0);
+  }
+}

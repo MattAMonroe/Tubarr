@@ -1,0 +1,13 @@
+.git
+.gitignore
+docs/
+data/
+downloads/
+bin/
+tubarr
+react-client/node_modules/
+react-client/dist/
+internal/web/dist/
+Dockerfile
+docker-compose*.yml
+Makefile
