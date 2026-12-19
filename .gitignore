@@ -1,0 +1,43 @@
+# Local plans and agent files
+docs/claude_plan/
+AGENTS.md
+
+# Build output
+/bin/
+/dist/
+/tubarr
+*.exe
+*.test
+*.out
+coverage.out
+
+# Go
+vendor/
+go.work
+go.work.sum
+
+# Node / React client
+node_modules/
+react-client/dist/
+react-client/.vite/
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Env and secrets
+.env
+.env.*
+*.pem
+
+# Local runtime data
+data/
+downloads/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
