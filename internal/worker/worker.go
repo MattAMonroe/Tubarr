@@ -157,7 +157,7 @@ func (w *Worker) syncDue(ctx context.Context) {
 			intervalDuration(ch.CheckIntervalSeconds), now) {
 			continue
 		}
-		w.syncChannel(ctx, ch, "", model.JobKindCheck)
+		w.syncChannel(ctx, ch, "", "")
 	}
 
 	var playlists []model.Playlist

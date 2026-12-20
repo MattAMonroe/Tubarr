@@ -292,6 +292,34 @@ func TestSyncPlaylistSkipsNestedPlaylists(t *testing.T) {
 	}
 }
 
+// syncDue must create real job rows for periodic checks; passing the
+// job kind as the job ID produced orphan job_log rows (FK violation).
+func TestSyncDueCreatesCheckJobs(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		chURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "a", URL: "https://w/a", Title: "A", Type: "url"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	seedChannel(t, database, chURL)
+
+	w.syncDue(context.Background())
+
+	var jobs int
+	database.Get(&jobs,
+		`SELECT COUNT(*) FROM download_jobs WHERE kind = 'check'`)
+	if jobs != 1 {
+		t.Fatalf("check jobs = %d, want 1", jobs)
+	}
+	var logs int
+	database.Get(&logs, `SELECT COUNT(*) FROM job_log jl
+		JOIN download_jobs j ON j.id = jl.job_id`)
+	if logs == 0 {
+		t.Fatal("job_log rows missing or orphaned")
+	}
+}
+
 func TestSyncDateFilter(t *testing.T) {
 	database := testDB(t)
 	src := &fakeSource{
