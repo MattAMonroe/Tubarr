@@ -85,10 +85,13 @@ const UploadsFolder = "Uploads"
 // DownloadJob is one tracked run: a periodic check or a manual download
 // trigger.
 type DownloadJob struct {
-	ID         string  `json:"id" db:"id"`
-	Kind       string  `json:"kind" db:"kind"`
-	RefID      string  `json:"ref_id" db:"ref_id"`
-	Status     string  `json:"status" db:"status"`
+	ID     string `json:"id" db:"id"`
+	Kind   string `json:"kind" db:"kind"`
+	RefID  string `json:"ref_id" db:"ref_id"`
+	Status string `json:"status" db:"status"`
+	// Progress is 0-100, or -1 while indeterminate (listing fetch).
+	Progress   int     `json:"progress" db:"progress"`
+	Detail     string  `json:"detail" db:"detail"`
 	StartedAt  string  `json:"started_at" db:"started_at"`
 	FinishedAt *string `json:"finished_at" db:"finished_at"`
 	Error      string  `json:"error" db:"error"`

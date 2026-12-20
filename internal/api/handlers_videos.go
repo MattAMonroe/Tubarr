@@ -180,7 +180,8 @@ func (s *Server) listJobs(c *gin.Context) {
 	}
 	jobs := []model.DownloadJob{}
 	if err := s.db.SelectContext(c.Request.Context(), &jobs,
-		`SELECT id, kind, ref_id, status, started_at, finished_at, error
+		`SELECT id, kind, ref_id, status, progress, detail, started_at,
+		 finished_at, error
 		 FROM download_jobs ORDER BY started_at DESC, id LIMIT ?`, limit); err != nil {
 		s.dbError(c, "list jobs", err)
 		return
@@ -191,7 +192,8 @@ func (s *Server) listJobs(c *gin.Context) {
 func (s *Server) getJob(c *gin.Context) {
 	var job model.DownloadJob
 	if err := s.db.GetContext(c.Request.Context(), &job,
-		`SELECT id, kind, ref_id, status, started_at, finished_at, error
+		`SELECT id, kind, ref_id, status, progress, detail, started_at,
+		 finished_at, error
 		 FROM download_jobs WHERE id = ?`, c.Param("id")); err != nil {
 		errJSON(c, http.StatusNotFound, "job not found")
 		return
@@ -281,7 +283,8 @@ func (s *Server) stats(c *gin.Context) {
 	}
 
 	if err := s.db.SelectContext(ctx, &out.RecentJobs,
-		`SELECT id, kind, ref_id, status, started_at, finished_at, error
+		`SELECT id, kind, ref_id, status, progress, detail, started_at,
+		 finished_at, error
 		 FROM download_jobs ORDER BY started_at DESC, id LIMIT 5`); err != nil {
 		s.log.Error("stats recent jobs", "err", err)
 	}

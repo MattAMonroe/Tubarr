@@ -214,6 +214,7 @@ func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
 		jobID = w.createJob(model.JobKindCheck, ch.ID).ID
 	}
 	w.logJob(jobID, "info", fmt.Sprintf("checking channel %q", ch.Name))
+	w.setJobProgress(jobID, -1, fmt.Sprintf("listing videos of %q", ch.Name))
 
 	flat, err := w.src.FlatMetadata(ctx, ytdlp.ChannelFeedURL(ch.URL))
 	if err != nil {
@@ -232,11 +233,18 @@ func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
 	cutoff := strings.ReplaceAll(dateAfter, "-", "") // YYYYMMDD
 	total := len(entries)
 	inserted := 0
+	w.setJobProgress(jobID, 0, fmt.Sprintf("checking %d videos", total))
+	lastPct := 0
 
 	for i, entry := range entries {
 		if ctx.Err() != nil {
 			w.failJob(jobID, "cancelled")
 			return
+		}
+		if pct := 100 * (i + 1) / max(total, 1); pct-lastPct >= 5 || i == total-1 {
+			lastPct = pct
+			w.setJobProgress(jobID, pct,
+				fmt.Sprintf("checked %d of %d videos", i+1, total))
 		}
 		if _, seen := existing[entry.ID]; seen {
 			continue
@@ -292,6 +300,7 @@ func (w *Worker) syncPlaylist(ctx context.Context, pl model.Playlist,
 		jobID = w.createJob(model.JobKindCheck, pl.ID).ID
 	}
 	w.logJob(jobID, "info", fmt.Sprintf("checking playlist %q", pl.Name))
+	w.setJobProgress(jobID, -1, fmt.Sprintf("listing videos of %q", pl.Name))
 
 	flat, err := w.src.FlatMetadata(ctx, pl.URL)
 	if err != nil {
@@ -307,11 +316,19 @@ func (w *Worker) syncPlaylist(ctx context.Context, pl model.Playlist,
 		return
 	}
 
+	total := len(entries)
 	inserted := 0
+	w.setJobProgress(jobID, 0, fmt.Sprintf("checking %d videos", total))
+	lastPct := 0
 	for i, entry := range entries {
 		if ctx.Err() != nil {
 			w.failJob(jobID, "cancelled")
 			return
+		}
+		if pct := 100 * (i + 1) / max(total, 1); pct-lastPct >= 5 || i == total-1 {
+			lastPct = pct
+			w.setJobProgress(jobID, pct,
+				fmt.Sprintf("checked %d of %d videos", i+1, total))
 		}
 		if _, seen := existing[entry.ID]; seen {
 			continue

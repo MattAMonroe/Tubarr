@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import { AuthContext } from '../App.jsx';
 import { api } from '../api.js';
 
@@ -9,6 +9,31 @@ const LINKS = [
   { to: '/queue', label: 'Queue' },
   { to: '/history', label: 'History' },
 ];
+
+function ThemeToggle() {
+  const [dark, setDark] = useState(() =>
+    document.documentElement.classList.contains('dark'),
+  );
+  const toggle = () => {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle('dark', next);
+    try {
+      localStorage.setItem('tubarr-theme', next ? 'dark' : 'light');
+    } catch (e) {
+      // Private browsing: theme just won't persist.
+    }
+  };
+  return (
+    <button
+      onClick={toggle}
+      className="border-2 border-cream/40 px-3 py-1 text-[11px] font-bold uppercase tracking-caps text-cream/70 transition-colors hover:border-red hover:text-red"
+      title="Toggle dark mode"
+    >
+      {dark ? 'Light' : 'Dark'}
+    </button>
+  );
+}
 
 export default function Layout({ children }) {
   const { setUser } = useContext(AuthContext);
@@ -45,6 +70,7 @@ export default function Layout({ children }) {
                 {link.label}
               </NavLink>
             ))}
+            <ThemeToggle />
             <button
               onClick={logout}
               className="border-2 border-cream/40 px-3 py-1 text-[11px] font-bold uppercase tracking-caps text-cream/70 transition-colors hover:border-red hover:text-red"

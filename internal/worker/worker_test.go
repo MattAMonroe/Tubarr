@@ -320,6 +320,34 @@ func TestSyncDueCreatesCheckJobs(t *testing.T) {
 	}
 }
 
+// A completed check job must report progress 100 and a detail string so
+// the UI can tell finished from stuck.
+func TestJobProgressReported(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		chURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "a", URL: "https://w/a", Title: "A", Type: "url"},
+			{ID: "b", URL: "https://w/b", Title: "B", Type: "url"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	seedChannel(t, database, chURL)
+
+	w.syncDue(context.Background())
+
+	var job model.DownloadJob
+	database.Get(&job, `SELECT * FROM download_jobs WHERE kind = 'check'`)
+	if job.Status != model.JobDone {
+		t.Fatalf("job status = %q", job.Status)
+	}
+	if job.Progress != 100 {
+		t.Errorf("job progress = %d, want 100", job.Progress)
+	}
+	if job.Detail == "" {
+		t.Error("job detail is empty")
+	}
+}
+
 // Queued videos with higher priority are claimed first, regardless of
 // created_at.
 func TestClaimNextRespectsPriority(t *testing.T) {

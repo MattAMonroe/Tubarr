@@ -3,6 +3,26 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --c-cream: 244 239 228;
+    --c-paper: 251 248 241;
+    --c-ink: 22 19 15;
+    --c-red: 217 58 43;
+    --c-smoke: 139 133 120;
+    --brut-shadow: 22 19 15;
+    color-scheme: light;
+  }
+
+  .dark {
+    --c-cream: 21 18 14;
+    --c-paper: 32 27 21;
+    --c-ink: 238 230 214;
+    --c-red: 226 74 58;
+    --c-smoke: 148 141 128;
+    --brut-shadow: 0 0 0;
+    color-scheme: dark;
+  }
+
   body {
     @apply bg-cream text-ink font-sans antialiased;
   }

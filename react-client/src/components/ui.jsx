@@ -95,10 +95,14 @@ export function StatusBadge({ status }) {
   );
 }
 
-export function ProgressBar({ value }) {
+export function ProgressBar({ value, indeterminate = false }) {
   return (
     <div className="h-2 w-full border border-ink bg-cream">
-      <div className="h-full bg-red" style={{ width: `${value || 0}%` }} />
+      {indeterminate ? (
+        <div className="h-full w-1/3 animate-pulse bg-red" />
+      ) : (
+        <div className="h-full bg-red" style={{ width: `${value || 0}%` }} />
+      )}
     </div>
   );
 }
@@ -115,7 +119,7 @@ export function ErrorNote({ children }) {
 export function Modal({ title, onClose, children }) {
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onClick={onClose}
     >
       <div

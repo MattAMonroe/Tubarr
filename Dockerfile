@@ -21,14 +21,16 @@ FROM alpine:3.21
 RUN apk add --no-cache python3 py3-pip ffmpeg tzdata ca-certificates \
     && pip3 install --no-cache-dir --break-system-packages yt-dlp \
     && adduser -D -u 10001 tubarr \
-    && mkdir -p /data /config \
-    && chown -R 10001:10001 /data /config
+    && mkdir -p /data /config /db \
+    && chown -R 10001:10001 /data /config /db
 COPY --from=server /tubarr /usr/local/bin/tubarr
 USER tubarr
 WORKDIR /app
-VOLUME ["/data", "/config"]
+# The sqlite database (/db) and downloads (/data) live on separate
+# volumes so neither has to be backed up or moved with the other.
+VOLUME ["/data", "/config", "/db"]
 ENV TUBARR_DATABASE_DRIVER=sqlite \
-    TUBARR_DATABASE_DSN=/data/tubarr.db \
+    TUBARR_DATABASE_DSN=/db/tubarr.db \
     TUBARR_DOWNLOADS_DIR=/data/downloads \
     TUBARR_APP_PORT=8080
 EXPOSE 8080

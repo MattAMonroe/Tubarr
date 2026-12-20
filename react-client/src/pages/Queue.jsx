@@ -1,6 +1,60 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Button, Card, ErrorNote, SectionHead } from '../components/ui.jsx';
+import {
+  Button,
+  Card,
+  ErrorNote,
+  ProgressBar,
+  SectionHead,
+} from '../components/ui.jsx';
+
+// DownloadingNow polls for the video(s) currently downloading and shows
+// live progress. Separate from the queue list so refreshing the queue
+// order never fights the poll.
+function DownloadingNow() {
+  const [items, setItems] = useState([]);
+
+  const load = useCallback(() => {
+    api
+      .videos({ status: 'downloading', limit: '10' })
+      .then((d) => setItems(d.items))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 2000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  if (items.length === 0) return null;
+
+  return (
+    <Card className="mb-8">
+      <p className="label-caps mb-3">Downloading now</p>
+      <ul className="divide-y divide-ink/15">
+        {items.map((v) => (
+          <li key={v.id} className="py-2">
+            <div className="flex items-center justify-between gap-3">
+              <p className="truncate text-sm font-bold" title={v.title}>
+                {v.title}
+              </p>
+              <span className="label-caps shrink-0">{v.channel_name}</span>
+            </div>
+            <div className="mt-2 flex items-center gap-3">
+              <div className="flex-1">
+                <ProgressBar value={v.progress} />
+              </div>
+              <span className="w-10 text-right text-xs font-bold">
+                {v.progress || 0}%
+              </span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
 
 // Queue lists videos waiting to download in the exact order the worker
 // will claim them. Reordering sends the full id list; the server turns
@@ -76,6 +130,8 @@ export default function Queue() {
       <p className="label-caps mb-4">
         {total} videos waiting · top of the list downloads first
       </p>
+
+      <DownloadingNow />
 
       <ErrorNote>{error}</ErrorNote>
 

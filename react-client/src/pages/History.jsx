@@ -192,11 +192,13 @@ function JobsTab() {
       <table className="w-full text-left text-sm">
         <thead>
           <tr className="border-b-2 border-ink">
-            {['', 'Kind', 'Status', 'Started', 'Finished', 'Error'].map((h) => (
-              <th key={h} className="label-caps px-4 py-3">
-                {h}
-              </th>
-            ))}
+            {['', 'Kind', 'Status', 'Progress', 'Started', 'Finished', 'Error'].map(
+              (h) => (
+                <th key={h} className="label-caps px-4 py-3">
+                  {h}
+                </th>
+              ),
+            )}
           </tr>
         </thead>
         <tbody className="divide-y divide-ink/15">
@@ -217,6 +219,25 @@ function JobsTab() {
               <td className="px-4 py-3">
                 <StatusBadge status={job.status} />
               </td>
+              <td className="w-48 px-4 py-3">
+                {job.status === 'running' ? (
+                  <div>
+                    <ProgressBar
+                      value={job.progress}
+                      indeterminate={job.progress < 0}
+                    />
+                    {job.detail && (
+                      <p className="mt-1 truncate text-xs text-smoke" title={job.detail}>
+                        {job.detail}
+                      </p>
+                    )}
+                  </div>
+                ) : job.status === 'done' ? (
+                  <span className="text-xs text-smoke">{job.detail || 'done'}</span>
+                ) : (
+                  <span className="text-xs text-smoke">—</span>
+                )}
+              </td>
               <td className="px-4 py-3 text-xs text-smoke">
                 {formatTime(job.started_at)}
               </td>
@@ -230,7 +251,7 @@ function JobsTab() {
               </td>
               {expanded === job.id && (
                 <tr>
-                  <td colSpan={6} className="bg-cream px-4 py-3">
+                  <td colSpan={7} className="bg-cream px-4 py-3">
                     <pre className="whitespace-pre-wrap text-xs">
                       {logs
                         .map((l) => `[${l.ts}] ${l.level.toUpperCase()} ${l.message}`)
@@ -243,7 +264,7 @@ function JobsTab() {
           ))}
           {jobs.length === 0 && (
             <tr>
-              <td colSpan={6} className="px-4 py-6 text-sm text-smoke">
+              <td colSpan={7} className="px-4 py-6 text-sm text-smoke">
                 No jobs yet.
               </td>
             </tr>

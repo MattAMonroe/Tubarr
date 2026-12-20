@@ -41,8 +41,9 @@ func (w *Worker) logJob(jobID, level, message string) {
 func (w *Worker) doneJob(jobID, message string) {
 	w.logJob(jobID, "info", message)
 	if _, err := w.db.ExecContext(context.Background(),
-		`UPDATE download_jobs SET status = ?, finished_at = ? WHERE id = ?`,
-		model.JobDone, nowUTC(), jobID); err != nil {
+		`UPDATE download_jobs SET status = ?, progress = 100, detail = ?,
+		 finished_at = ? WHERE id = ?`,
+		model.JobDone, message, nowUTC(), jobID); err != nil {
 		w.log.Error("done job", "job", jobID, "err", err)
 	}
 }
@@ -50,9 +51,20 @@ func (w *Worker) doneJob(jobID, message string) {
 func (w *Worker) failJob(jobID, message string) {
 	w.logJob(jobID, "error", message)
 	if _, err := w.db.ExecContext(context.Background(),
-		`UPDATE download_jobs SET status = ?, error = ?, finished_at = ?
-		 WHERE id = ?`,
-		model.JobFailed, message, nowUTC(), jobID); err != nil {
+		`UPDATE download_jobs SET status = ?, error = ?, detail = ?,
+		 finished_at = ? WHERE id = ?`,
+		model.JobFailed, message, message, nowUTC(), jobID); err != nil {
 		w.log.Error("fail job", "job", jobID, "err", err)
+	}
+}
+
+// setJobProgress records where a running job is. Called sparingly: the
+// sync loops throttle to every few percent so this stays cheap.
+func (w *Worker) setJobProgress(jobID string, progress int, detail string) {
+	if _, err := w.db.ExecContext(context.Background(),
+		`UPDATE download_jobs SET progress = ?, detail = ?
+		 WHERE id = ? AND status = ?`,
+		progress, detail, jobID, model.JobRunning); err != nil {
+		w.log.Error("job progress", "job", jobID, "err", err)
 	}
 }
