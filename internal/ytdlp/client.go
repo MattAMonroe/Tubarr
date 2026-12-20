@@ -34,6 +34,9 @@ type FlatEntry struct {
 	ID    string `json:"id"`
 	URL   string `json:"url"`
 	Title string `json:"title"`
+	// Type is yt-dlp's entry kind: "url" for individual videos,
+	// "playlist" for nested playlists or channel tabs.
+	Type string `json:"_type"`
 }
 
 // FlatMeta is the result of a cheap flat enumeration.

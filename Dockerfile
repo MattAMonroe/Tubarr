@@ -16,7 +16,10 @@ COPY --from=client /build/dist ./internal/web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tubarr ./cmd/tubarr
 
 FROM alpine:3.21
-RUN apk add --no-cache yt-dlp ffmpeg tzdata ca-certificates \
+# yt-dlp comes from pip, not apk: Alpine's package lags releases and old
+# versions silently return empty listings for some YouTube playlists.
+RUN apk add --no-cache python3 py3-pip ffmpeg tzdata ca-certificates \
+    && pip3 install --no-cache-dir --break-system-packages yt-dlp \
     && adduser -D -u 10001 tubarr \
     && mkdir -p /data /config \
     && chown -R 10001:10001 /data /config

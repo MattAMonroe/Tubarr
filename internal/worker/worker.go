@@ -214,13 +214,14 @@ func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
 	}
 	w.logJob(jobID, "info", fmt.Sprintf("checking channel %q", ch.Name))
 
-	flat, err := w.src.FlatMetadata(ctx, ch.URL)
+	flat, err := w.src.FlatMetadata(ctx, ytdlp.ChannelFeedURL(ch.URL))
 	if err != nil {
 		w.failJob(jobID, err.Error())
 		w.log.Error("channel check failed", "channel", ch.Name, "err", err)
 		return // last_checked_at untouched: retry next tick
 	}
 
+	entries := videoEntries(flat.Entries)
 	existing, err := w.existingYtIDs(ctx, ch.ID)
 	if err != nil {
 		w.failJob(jobID, err.Error())
@@ -228,10 +229,10 @@ func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
 	}
 
 	cutoff := strings.ReplaceAll(dateAfter, "-", "") // YYYYMMDD
-	total := len(flat.Entries)
+	total := len(entries)
 	inserted := 0
 
-	for i, entry := range flat.Entries {
+	for i, entry := range entries {
 		if ctx.Err() != nil {
 			w.failJob(jobID, "cancelled")
 			return
@@ -298,6 +299,7 @@ func (w *Worker) syncPlaylist(ctx context.Context, pl model.Playlist,
 		return
 	}
 
+	entries := videoEntries(flat.Entries)
 	existing, err := w.existingYtIDs(ctx, pl.ChannelID)
 	if err != nil {
 		w.failJob(jobID, err.Error())
@@ -305,7 +307,7 @@ func (w *Worker) syncPlaylist(ctx context.Context, pl model.Playlist,
 	}
 
 	inserted := 0
-	for i, entry := range flat.Entries {
+	for i, entry := range entries {
 		if ctx.Err() != nil {
 			w.failJob(jobID, "cancelled")
 			return
@@ -333,7 +335,20 @@ func (w *Worker) syncPlaylist(ctx context.Context, pl model.Playlist,
 	w.setLastChecked(ctx, "playlists", pl.ID)
 	w.doneJob(jobID, fmt.Sprintf("found %d new videos", inserted))
 	w.log.Info("playlist check done",
-		"playlist", pl.Name, "new", inserted, "total_listed", len(flat.Entries))
+		"playlist", pl.Name, "new", inserted, "total_listed", len(entries))
+}
+
+// videoEntries drops nested playlists and channel tabs from a flat
+// listing; only individual videos can be downloaded.
+func videoEntries(entries []ytdlp.FlatEntry) []ytdlp.FlatEntry {
+	out := make([]ytdlp.FlatEntry, 0, len(entries))
+	for _, e := range entries {
+		if e.Type == "playlist" {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 const insertVideoSQL = `INSERT INTO videos

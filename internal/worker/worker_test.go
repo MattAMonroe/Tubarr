@@ -214,6 +214,84 @@ func TestSyncDedupes(t *testing.T) {
 	}
 }
 
+// Bare channel roots must be normalized to the Videos tab: a root URL
+// enumerates channel tabs whose IDs are the channel ID, not videos.
+func TestSyncChannelNormalizesRootURL(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		"https://www.youtube.com/@test/videos": {Entries: []ytdlp.FlatEntry{
+			{ID: "a", URL: "https://w/a", Title: "A", Type: "url"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, "https://www.youtube.com/@test")
+
+	w.syncChannel(context.Background(), ch, "", "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos")
+	if len(videos) != 1 || videos[0].YtID != "a" {
+		t.Fatalf("normalization failed: %+v", videos)
+	}
+}
+
+// Channel tab listings (entries of type "playlist") must be skipped.
+func TestSyncChannelSkipsPlaylistEntries(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		chURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "UCchanID", URL: "https://w/tab", Title: "Videos", Type: "playlist"},
+			{ID: "a", URL: "https://w/a", Title: "A", Type: "url"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	w.syncChannel(context.Background(), ch, "", "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos")
+	if len(videos) != 1 || videos[0].YtID != "a" {
+		t.Fatalf("playlist entries not skipped: %+v", videos)
+	}
+	if videos[0].Position != 1 {
+		t.Errorf("position = %d, want 1 (total must exclude tabs)",
+			videos[0].Position)
+	}
+}
+
+func TestSyncPlaylistSkipsNestedPlaylists(t *testing.T) {
+	database := testDB(t)
+	plURL := "https://www.youtube.com/playlist?list=PL1"
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		plURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "nested", URL: "https://w/n", Title: "Nested", Type: "playlist"},
+			{ID: "p1", URL: "https://w/p1", Title: "First", Type: "url"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	pl := model.Playlist{
+		ID: db.NewID(), ChannelID: ch.ID, Name: "PL", URL: plURL,
+		OwnerID: "owner-1", CheckIntervalSeconds: 3600, CreatedAt: nowUTC(),
+	}
+	if _, err := database.NamedExec(
+		`INSERT INTO playlists (id, channel_id, name, url, owner_id,
+		 check_interval_seconds, max_height, format, subtitles, created_at)
+		 VALUES (:id, :channel_id, :name, :url, :owner_id,
+		 :check_interval_seconds, 0, '', 0, :created_at)`, pl); err != nil {
+		t.Fatal(err)
+	}
+
+	w.syncPlaylist(context.Background(), pl, "")
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos")
+	if len(videos) != 1 || videos[0].YtID != "p1" {
+		t.Fatalf("nested playlist not skipped: %+v", videos)
+	}
+}
+
 func TestSyncDateFilter(t *testing.T) {
 	database := testDB(t)
 	src := &fakeSource{
