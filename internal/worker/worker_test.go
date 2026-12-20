@@ -701,6 +701,76 @@ func TestDownloadRetryThenFail(t *testing.T) {
 	}
 }
 
+// A retry must not trip over files left by the failed attempt: yt-dlp
+// fragments, partials, subtitle sidecars, a stale final file and stale
+// posters are removed before the new attempt runs; unrelated files in
+// the folder survive.
+func TestRetryRemovesStaleArtifacts(t *testing.T) {
+	database := testDB(t)
+	url := "https://www.youtube.com/watch?v=abc123"
+	src := &fakeSource{
+		flat:   map[string]*ytdlp.FlatMeta{},
+		dlErrs: map[string]error{url: fmt.Errorf("boom")},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	v := seedVideo(t, database, ch, "abc123", "Some Title", 1)
+
+	dir := filepath.Join(w.downloadsDir, "Test Channel", "Uploads")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const keep = "keep-me.txt"
+	preCreated := []string{
+		"01_Some Title.webm",
+		"01_Some Title.f137.webm.part",
+		"01_Some Title.f137.webm.ytdl",
+		"01_Some Title.en.vtt",
+		"01_Some Title-poster.webp",
+		keep,
+	}
+	for _, name := range preCreated {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("stale"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ctx := context.Background()
+	got, ok := w.claimNext(ctx)
+	if !ok {
+		t.Fatal("claim 1 found nothing")
+	}
+	w.executeDownload(ctx, got)
+	if s := videoByID(t, database, v.ID).Status; s != model.StatusQueued {
+		t.Fatalf("after failed attempt: status = %q, want queued", s)
+	}
+	for _, name := range preCreated {
+		if name == keep {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("leftover from failed attempt: %q survived cleanup", name)
+		}
+	}
+
+	delete(src.dlErrs, url)
+	got, ok = w.claimNext(ctx)
+	if !ok {
+		t.Fatal("claim 2 found nothing")
+	}
+	w.executeDownload(ctx, got)
+
+	if s := videoByID(t, database, v.ID).Status; s != model.StatusDone {
+		t.Fatalf("status = %q, want done", s)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "01_Some Title.webm")); err != nil {
+		t.Errorf("re-downloaded file missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
+		t.Errorf("unrelated file removed: %v", err)
+	}
+}
+
 // A failed download must persist the full yt-dlp stderr in error_log
 // while videos.error keeps the short truncated summary.
 func TestFailedDownloadStoresFullLog(t *testing.T) {

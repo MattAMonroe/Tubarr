@@ -609,6 +609,10 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 		return
 	}
 
+	// Retries and requeues start from a clean slate: remove fragments
+	// and partials left by the previous attempt, plus any stale poster.
+	w.cleanupArtifacts(absPath)
+
 	opts := w.effectiveFormat(ctx, v)
 
 	lastPct := -1
@@ -658,6 +662,36 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 	}
 	w.writeVideoPoster(ctx, v, absPath)
 	w.log.Info("download complete", "video", v.Title, "path", filePath)
+}
+
+// cleanupArtifacts removes files left by earlier download attempts for
+// the same output base: yt-dlp fragments and partials
+// (<base>.f137.webm.part, <base>.webm.ytdl, subtitle sidecars) and
+// posters written by a previous attempt (<base>-poster.<ext>). Stale
+// files can make yt-dlp refuse to overwrite or linger as orphans.
+// absPath is derived from a JoinUnder-validated path, so every entry
+// read from its directory is inside the downloads dir.
+func (w *Worker) cleanupArtifacts(absPath string) {
+	dir := filepath.Dir(absPath)
+	base := filepath.Base(absPath)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !strings.HasPrefix(name, base+".") &&
+			!strings.HasPrefix(name, base+"-poster.") {
+			continue
+		}
+		full := filepath.Join(dir, name)
+		if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+			w.log.Warn("cleanup artifact", "path", full, "err", err)
+		}
+	}
 }
 
 // effectiveFormat resolves download settings for a video: the owning
