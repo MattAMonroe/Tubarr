@@ -5,15 +5,14 @@ import {
   Button,
   Card,
   ErrorNote,
+  Input,
   ProgressBar,
   SectionHead,
-  Select,
   StatusBadge,
-  Input,
+  StatusFilter,
 } from '../components/ui.jsx';
 
 const REFRESH_MS = 5000;
-const STATUSES = ['', 'queued', 'downloading', 'done', 'failed'];
 
 function VideosTab() {
   const [data, setData] = useState({ items: [], total: 0 });
@@ -53,13 +52,7 @@ function VideosTab() {
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s === '' ? 'All statuses' : s}
-            </option>
-          ))}
-        </Select>
+        <StatusFilter value={status} onChange={setStatus} />
         <Input
           value={q}
           onChange={(e) => setQ(e.target.value)}

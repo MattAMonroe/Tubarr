@@ -107,6 +107,29 @@ export function ProgressBar({ value, indeterminate = false }) {
   );
 }
 
+const STATUS_FILTER_OPTIONS = ['', 'queued', 'downloading', 'done', 'failed'];
+
+// StatusFilter renders video status choices as a segmented control;
+// the empty value means "all statuses".
+export function StatusFilter({ value, onChange }) {
+  return (
+    <div className="flex w-fit flex-wrap border-2 border-ink bg-paper shadow-brut-sm">
+      {STATUS_FILTER_OPTIONS.map((s, i) => (
+        <button
+          key={s}
+          type="button"
+          onClick={() => onChange(s)}
+          className={`px-4 py-2 text-[11px] font-bold uppercase tracking-caps transition-colors ${
+            value === s ? 'bg-ink text-cream' : 'text-ink hover:bg-cream'
+          } ${i > 0 ? 'border-l-2 border-ink' : ''}`}
+        >
+          {s === '' ? 'All' : s}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ErrorNote({ children }) {
   if (!children) return null;
   return (

@@ -8,12 +8,11 @@ import {
   ErrorNote,
   ProgressBar,
   SectionHead,
-  Select,
   StatusBadge,
+  StatusFilter,
 } from '../components/ui.jsx';
 
 const REFRESH_MS = 5000;
-const STATUSES = ['', 'queued', 'downloading', 'done', 'failed'];
 
 // ChannelDetail shows one channel's settings, playlists, and every
 // tracked video for it.
@@ -147,13 +146,7 @@ export default function ChannelDetail() {
       </div>
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-          {STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s === '' ? 'All statuses' : s}
-            </option>
-          ))}
-        </Select>
+        <StatusFilter value={status} onChange={setStatus} />
         <span className="label-caps">{videos.total} videos</span>
       </div>
 
