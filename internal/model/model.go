@@ -50,18 +50,21 @@ type Playlist struct {
 // queued -> downloading -> done | failed. Failed videos with attempts left
 // return to queued. playlist_id NULL means the channel "Uploads" folder.
 type Video struct {
-	ID           string  `json:"id" db:"id"`
-	ChannelID    string  `json:"channel_id" db:"channel_id"`
-	PlaylistID   *string `json:"playlist_id" db:"playlist_id"`
-	YtID         string  `json:"yt_id" db:"yt_id"`
-	Title        string  `json:"title" db:"title"`
-	Position     int     `json:"position" db:"position"`
-	Priority     int     `json:"priority" db:"priority"`
-	FilePath     string  `json:"file_path" db:"file_path"`
-	Status       string  `json:"status" db:"status"`
-	Progress     int     `json:"progress" db:"progress"`
-	Attempts     int     `json:"attempts" db:"attempts"`
-	Error        string  `json:"error" db:"error"`
+	ID         string  `json:"id" db:"id"`
+	ChannelID  string  `json:"channel_id" db:"channel_id"`
+	PlaylistID *string `json:"playlist_id" db:"playlist_id"`
+	YtID       string  `json:"yt_id" db:"yt_id"`
+	Title      string  `json:"title" db:"title"`
+	Position   int     `json:"position" db:"position"`
+	Priority   int     `json:"priority" db:"priority"`
+	FilePath   string  `json:"file_path" db:"file_path"`
+	Status     string  `json:"status" db:"status"`
+	Progress   int     `json:"progress" db:"progress"`
+	Attempts   int     `json:"attempts" db:"attempts"`
+	Error      string  `json:"error" db:"error"`
+	// ErrorLog is the full yt-dlp stderr for the latest failure. Only
+	// loaded by the per-video log endpoint, never in list queries.
+	ErrorLog     string  `json:"error_log,omitempty" db:"error_log"`
 	PublishedAt  string  `json:"published_at" db:"published_at"`
 	DownloadedAt *string `json:"downloaded_at" db:"downloaded_at"`
 	CreatedAt    string  `json:"created_at" db:"created_at"`

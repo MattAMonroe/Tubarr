@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, formatTime } from '../api.js';
+import ErrorLogModal from '../components/ErrorLogModal.jsx';
 import {
   Button,
   Card,
@@ -24,6 +25,7 @@ export default function ChannelDetail() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [logVideo, setLogVideo] = useState(null);
 
   const loadChannel = useCallback(() => {
     api
@@ -175,9 +177,14 @@ export default function ChannelDetail() {
                     {v.title}
                   </p>
                   {v.error && (
-                    <p className="mt-1 truncate text-xs text-red" title={v.error}>
+                    <button
+                      type="button"
+                      onClick={() => setLogVideo(v)}
+                      className="mt-1 block w-full truncate text-left text-xs text-red hover:underline"
+                      title="View full log"
+                    >
                       {v.error}
-                    </p>
+                    </button>
                   )}
                   {v.status === 'downloading' && (
                     <div className="mt-2 max-w-[200px]">
@@ -231,6 +238,12 @@ export default function ChannelDetail() {
         </table>
       </Card>
       <ErrorNote>{error}</ErrorNote>
+      {logVideo && (
+        <ErrorLogModal
+          video={logVideo}
+          onClose={() => setLogVideo(null)}
+        />
+      )}
     </div>
   );
 }

@@ -105,6 +105,20 @@ func (c *Client) VideoMetadata(ctx context.Context, url string) (*VideoMeta, err
 
 var progressRe = regexp.MustCompile(`\[download\]\s+([0-9.]+)%`)
 
+// DownloadError wraps a failed yt-dlp run. Error() carries the short
+// truncated summary stored in videos.error; Log keeps the tool's full
+// stderr so callers can persist it for the log view.
+type DownloadError struct {
+	Err error
+	Log string
+}
+
+func (e *DownloadError) Error() string {
+	return fmt.Sprintf("yt-dlp: %v: %s", e.Err, tailString(e.Log, 500))
+}
+
+func (e *DownloadError) Unwrap() error { return e.Err }
+
 // Download fetches one video URL into outPath, a yt-dlp output template
 // (e.g. "/data/downloads/Chan/PL/01_Title.%(ext)s"). onProgress, if set,
 // receives whole percent values parsed from yt-dlp output.
@@ -155,7 +169,7 @@ func (c *Client) Download(ctx context.Context, url, outPath string,
 	}
 
 	if err := cmd.Wait(); err != nil {
-		return fmt.Errorf("yt-dlp: %w: %s", err, tailString(stderr.String(), 500))
+		return &DownloadError{Err: err, Log: stderr.String()}
 	}
 	return nil
 }

@@ -47,6 +47,7 @@ export const api = {
 
   videos: (params = {}) =>
     request('/videos?' + new URLSearchParams(params)),
+  videoLog: (id) => request(`/videos/${id}/log`),
   deleteVideo: (id) => request(`/videos/${id}`, { method: 'DELETE' }),
   retryVideo: (id) => request(`/videos/${id}/retry`, { method: 'POST' }),
 

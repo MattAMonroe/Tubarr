@@ -162,12 +162,36 @@ func (s *Server) retryVideo(c *gin.Context) {
 		return
 	}
 	if _, err := s.db.ExecContext(c.Request.Context(),
-		"UPDATE videos SET status = ?, error = '', progress = 0 WHERE id = ?",
+		"UPDATE videos SET status = ?, error = '', error_log = '', progress = 0 WHERE id = ?",
 		model.StatusQueued, v.ID); err != nil {
 		s.dbError(c, "retry video", err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"id": v.ID, "status": model.StatusQueued})
+}
+
+// videoLog returns the short error plus the full stored yt-dlp log for
+// one video, backing the failure-log popup.
+func (s *Server) videoLog(c *gin.Context) {
+	v, ok := s.ownedVideo(c)
+	if !ok {
+		return
+	}
+	var rec struct {
+		Error    string `db:"error"`
+		ErrorLog string `db:"error_log"`
+	}
+	if err := s.db.GetContext(c.Request.Context(), &rec,
+		"SELECT error, error_log FROM videos WHERE id = ?", v.ID); err != nil {
+		s.dbError(c, "video log", err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"id":        v.ID,
+		"title":     v.Title,
+		"error":     rec.Error,
+		"error_log": rec.ErrorLog,
+	})
 }
 
 func (s *Server) listJobs(c *gin.Context) {

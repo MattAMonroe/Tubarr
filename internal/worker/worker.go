@@ -459,7 +459,7 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 	if err := w.db.GetContext(ctx, &channelName,
 		"SELECT name FROM channels WHERE id = ?", v.ChannelID); err != nil {
 		w.log.Error("download: load channel", "video", v.YtID, "err", err)
-		w.markFailed(ctx, v, err.Error())
+		w.markFailed(ctx, v, err.Error(), "")
 		return
 	}
 	playlistName := model.UploadsFolder
@@ -480,12 +480,12 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 		fmt.Sprintf("%02d_%s", v.Position, ytdlp.SanitizeName(v.Title)))
 	absPath, ok := ytdlp.JoinUnder(w.downloadsDir, relPath)
 	if !ok {
-		w.markFailed(ctx, v, "refusing to write outside downloads dir")
+		w.markFailed(ctx, v, "refusing to write outside downloads dir", "")
 		return
 	}
 
 	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
-		w.markFailed(ctx, v, err.Error())
+		w.markFailed(ctx, v, err.Error(), "")
 		return
 	}
 
@@ -505,7 +505,12 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 	url := "https://www.youtube.com/watch?v=" + v.YtID
 	err := w.src.Download(ctx, url, absPath+".%(ext)s", opts, onProgress)
 	if err != nil {
-		w.markFailed(ctx, v, err.Error())
+		var dlErr *ytdlp.DownloadError
+		log := ""
+		if errors.As(err, &dlErr) {
+			log = dlErr.Log
+		}
+		w.markFailed(ctx, v, err.Error(), log)
 		return
 	}
 
@@ -527,7 +532,7 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 	}
 	if _, err := w.db.ExecContext(ctx,
 		"UPDATE videos SET status = ?, progress = 100, file_path = ?, "+
-			"error = '', downloaded_at = ? WHERE id = ?",
+			"error = '', error_log = '', downloaded_at = ? WHERE id = ?",
 		model.StatusDone, filePath, nowUTC(), v.ID); err != nil {
 		w.log.Error("mark done", "video", v.YtID, "err", err)
 	}
@@ -564,17 +569,26 @@ func (w *Worker) effectiveFormat(ctx context.Context, v model.Video) ytdlp.Forma
 	}
 }
 
+// maxErrorLogBytes caps the stored yt-dlp log; the tail is kept because
+// that is where yt-dlp reports the failure.
+const maxErrorLogBytes = 256 * 1024
+
 // markFailed requeues the video while attempts remain, else marks failed.
-// The status write outlives ctx: a cancelled download context must not
-// prevent the terminal state from being recorded.
-func (w *Worker) markFailed(ctx context.Context, v model.Video, msg string) {
+// errorLog, when non-empty, is the full yt-dlp stderr retained for the
+// video's log view. The status write outlives ctx: a cancelled download
+// context must not prevent the terminal state from being recorded.
+func (w *Worker) markFailed(ctx context.Context, v model.Video, msg, errorLog string) {
+	if len(errorLog) > maxErrorLogBytes {
+		errorLog = "...(log truncated)...\n" +
+			errorLog[len(errorLog)-maxErrorLogBytes:]
+	}
 	status := model.StatusFailed
 	if v.Attempts < w.cfg.Worker.MaxAttempts {
 		status = model.StatusQueued
 	}
 	if _, err := w.db.ExecContext(context.WithoutCancel(ctx),
-		"UPDATE videos SET status = ?, progress = 0, error = ? WHERE id = ?",
-		status, msg, v.ID); err != nil {
+		"UPDATE videos SET status = ?, progress = 0, error = ?, error_log = ? WHERE id = ?",
+		status, msg, errorLog, v.ID); err != nil {
 		w.log.Error("mark failed", "video", v.YtID, "err", err)
 	}
 	w.log.Error("download failed", "video", v.Title, "attempts", v.Attempts,

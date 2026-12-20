@@ -74,6 +74,7 @@ func (s *Server) NewRouter() *gin.Engine {
 	protected.POST("/playlists/:id/download", s.downloadPlaylist)
 
 	protected.GET("/videos", s.listVideos)
+	protected.GET("/videos/:id/log", s.videoLog)
 	protected.DELETE("/videos/:id", s.deleteVideo)
 	protected.POST("/videos/:id/retry", s.retryVideo)
 	protected.PUT("/queue", s.setQueueOrder)

@@ -116,23 +116,25 @@ export function ErrorNote({ children }) {
   );
 }
 
-export function Modal({ title, onClose, children }) {
+export function Modal({ title, onClose, children, wide = false }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md border-2 border-ink bg-paper shadow-brut-red"
+        className={`w-full border-2 border-ink bg-paper shadow-brut-red ${
+          wide ? 'max-w-3xl' : 'max-w-md'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b-2 border-ink px-5 py-3">
-          <h2 className="text-lg font-extrabold uppercase tracking-tight">
+          <h2 className="truncate pr-3 text-lg font-extrabold uppercase tracking-tight">
             {title}
           </h2>
           <button
             onClick={onClose}
-            className="text-xl font-bold leading-none text-smoke hover:text-red"
+            className="shrink-0 text-xl font-bold leading-none text-smoke hover:text-red"
             aria-label="Close"
           >
             ×

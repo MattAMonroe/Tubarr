@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -146,7 +147,8 @@ func videoByID(t *testing.T, database *sqlx.DB, id string) model.Video {
 	var v model.Video
 	err := database.Get(&v,
 		`SELECT id, channel_id, playlist_id, yt_id, title, position, file_path,
-		 status, progress, attempts, error, published_at, downloaded_at, created_at
+		 status, progress, attempts, error, error_log, published_at,
+		 downloaded_at, created_at
 		 FROM videos WHERE id = ?`, id)
 	if err != nil {
 		t.Fatal(err)
@@ -542,6 +544,66 @@ func TestDownloadRetryThenFail(t *testing.T) {
 	}
 	if !strings.Contains(after.Error, "boom") {
 		t.Errorf("error = %q, want it to contain boom", after.Error)
+	}
+}
+
+// A failed download must persist the full yt-dlp stderr in error_log
+// while videos.error keeps the short truncated summary.
+func TestFailedDownloadStoresFullLog(t *testing.T) {
+	database := testDB(t)
+	fullLog := strings.Repeat("[download] chunk line\n", 2000) +
+		"ERROR: unable to download video data: HTTP 403"
+	src := &fakeSource{
+		flat:   map[string]*ytdlp.FlatMeta{},
+		dlErrs: map[string]error{"https://www.youtube.com/watch?v=bad": &ytdlp.DownloadError{Err: errors.New("exit status 1"), Log: fullLog}},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	v := seedVideo(t, database, ch, "bad", "Bad Video", 1)
+
+	ctx := context.Background()
+	// max_attempts = 3: burn the retries so the video ends failed.
+	for attempt := 1; attempt <= 3; attempt++ {
+		got, ok := w.claimNext(ctx)
+		if !ok {
+			t.Fatalf("claim %d found nothing", attempt)
+		}
+		w.executeDownload(ctx, got)
+	}
+	after := videoByID(t, database, v.ID)
+	if after.Status != model.StatusFailed {
+		t.Fatalf("status = %q, want failed", after.Status)
+	}
+	if !strings.Contains(after.ErrorLog, "HTTP 403") {
+		t.Error("error_log missing the full yt-dlp output")
+	}
+	if len(after.ErrorLog) < len(fullLog) {
+		t.Errorf("error_log = %d bytes, want at least %d",
+			len(after.ErrorLog), len(fullLog))
+	}
+	// The list-facing summary must stay short.
+	if len(after.Error) > 800 {
+		t.Errorf("error summary is %d bytes, want <= 800", len(after.Error))
+	}
+
+	// A successful re-download clears the stored log.
+	delete(src.dlErrs, "https://www.youtube.com/watch?v=bad")
+	if _, err := database.Exec(
+		"UPDATE videos SET status = ? WHERE id = ?",
+		model.StatusQueued, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := w.claimNext(ctx)
+	if !ok {
+		t.Fatal("requeue found nothing")
+	}
+	w.executeDownload(ctx, got)
+	after = videoByID(t, database, v.ID)
+	if after.Status != model.StatusDone {
+		t.Fatalf("status = %q, want done", after.Status)
+	}
+	if after.ErrorLog != "" || after.Error != "" {
+		t.Error("error fields must be cleared after success")
 	}
 }
 
