@@ -207,8 +207,21 @@ func (w *Worker) TriggerPlaylistDownload(pl model.Playlist) string {
 // syncChannel enumerates the channel and queues videos not yet known.
 // dateAfter, when set, requires a full metadata fetch per candidate to
 // read upload_date; periodic checks pass "" and skip those fetches.
+// Playlists-only channels skip the uploads feed entirely; their
+// registered playlists are synced separately.
 func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
 	dateAfter, jobID string) {
+
+	if ch.PlaylistsOnly {
+		// Periodic checks record no job for the skip; a manual trigger
+		// gets a job so the trigger reports a result.
+		if jobID != "" {
+			w.logJob(jobID, "info", "playlists-only mode: channel feed skipped")
+			w.doneJob(jobID, "playlists only: nothing to check")
+		}
+		w.setLastChecked(ctx, "channels", ch.ID)
+		return
+	}
 
 	if jobID == "" {
 		jobID = w.createJob(model.JobKindCheck, ch.ID).ID

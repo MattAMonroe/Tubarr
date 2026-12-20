@@ -8,6 +8,8 @@ downloads/ChannelName/PlaylistName/01_Video Title.webm
 ```
 
 Videos outside any registered playlist land in `ChannelName/Uploads/`.
+A channel can be set to playlists-only mode to skip its uploads feed
+entirely and download only its registered playlists.
 
 ![Tubarr dashboard](docs/screenshot.png)
 

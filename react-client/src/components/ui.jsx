@@ -61,9 +61,9 @@ export function Select({ children, ...props }) {
   );
 }
 
-export function Checkbox({ label, checked, onChange }) {
-  return (
-    <label className="flex cursor-pointer items-center gap-2">
+export function Checkbox({ label, hint, checked, onChange }) {
+  const box = (
+    <span className="flex items-center gap-2">
       <input
         type="checkbox"
         checked={checked}
@@ -71,6 +71,17 @@ export function Checkbox({ label, checked, onChange }) {
         className="h-4 w-4 cursor-pointer appearance-none border-2 border-ink bg-cream checked:bg-red"
       />
       <span className="label-caps-ink">{label}</span>
+    </span>
+  );
+  if (!hint) {
+    return (
+      <label className="flex cursor-pointer items-center gap-2">{box}</label>
+    );
+  }
+  return (
+    <label className="block cursor-pointer">
+      {box}
+      <span className="mt-1 block pl-6 text-xs text-smoke">{hint}</span>
     </label>
   );
 }

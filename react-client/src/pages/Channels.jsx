@@ -34,9 +34,18 @@ const emptyItem = {
   format: '',
   subtitles: false,
   date_after: todayStr(),
+  playlists_only: false,
 };
 
-function ItemForm({ value, onChange, submitLabel, onSubmit, busy, showDate }) {
+function ItemForm({
+  value,
+  onChange,
+  submitLabel,
+  onSubmit,
+  busy,
+  showDate,
+  showPlaylistsOnly,
+}) {
   const set = (patch) => onChange({ ...value, ...patch });
   return (
     <form
@@ -107,6 +116,14 @@ function ItemForm({ value, onChange, submitLabel, onSubmit, busy, showDate }) {
         checked={value.subtitles}
         onChange={(e) => set({ subtitles: e.target.checked })}
       />
+      {showPlaylistsOnly && (
+        <Checkbox
+          label="Playlists only"
+          hint="Skip the channel's uploads; download only its registered playlists."
+          checked={value.playlists_only}
+          onChange={(e) => set({ playlists_only: e.target.checked })}
+        />
+      )}
       <Button type="submit" disabled={busy} className="w-full">
         {submitLabel}
       </Button>
@@ -123,6 +140,7 @@ function toForm(channel) {
     format: channel.format,
     subtitles: channel.subtitles,
     date_after: channel.date_after || '',
+    playlists_only: channel.playlists_only,
   };
 }
 
@@ -135,6 +153,7 @@ function fromForm(form) {
     format: form.format,
     subtitles: form.subtitles,
     date_after: form.date_after || '',
+    playlists_only: !!form.playlists_only,
   };
 }
 
@@ -235,13 +254,18 @@ function ChannelCard({ channel, playlists, onChanged, onError }) {
             {channel.done_count} done · checks every{' '}
             {Math.round(channel.check_interval_seconds / 3600)}h · from{' '}
             {channel.date_after || 'beginning'}
+            {channel.playlists_only && ' · playlists only'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            disabled={busy}
+            disabled={busy || channel.playlists_only}
             onClick={() => act(() => api.downloadChannel(channel.id))}
-            title="Queue videos from the channel's download-from date"
+            title={
+              channel.playlists_only
+                ? 'Playlists-only: use each playlist’s Download button'
+                : "Queue videos from the channel's download-from date"
+            }
           >
             Download all
           </Button>
@@ -294,7 +318,9 @@ function ChannelCard({ channel, playlists, onChanged, onError }) {
           ))}
           {playlists.length === 0 && !addingPlaylist && (
             <li className="py-2 text-sm text-smoke">
-              No playlists. Videos outside playlists land in Uploads.
+              {channel.playlists_only
+                ? 'No playlists. This channel is playlists-only, so nothing will download until you add one.'
+                : 'No playlists. Videos outside playlists land in Uploads.'}
             </li>
           )}
         </ul>
@@ -309,6 +335,7 @@ function ChannelCard({ channel, playlists, onChanged, onError }) {
             onSubmit={save}
             busy={busy}
             showDate
+            showPlaylistsOnly
           />
         </Modal>
       )}
@@ -396,6 +423,7 @@ export default function Channels() {
             onSubmit={createChannel}
             busy={busy}
             showDate
+            showPlaylistsOnly
           />
         </Modal>
       )}

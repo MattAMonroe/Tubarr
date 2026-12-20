@@ -27,9 +27,11 @@ type fakeSource struct {
 	videos  map[string]*ytdlp.VideoMeta
 	dlErrs  map[string]error
 	gotOpts []ytdlp.FormatOptions
+	fetched []string // URLs FlatMetadata was called with
 }
 
 func (f *fakeSource) FlatMetadata(_ context.Context, url string) (*ytdlp.FlatMeta, error) {
+	f.fetched = append(f.fetched, url)
 	if m, ok := f.flat[url]; ok {
 		return m, nil
 	}
@@ -193,6 +195,58 @@ func TestSyncChannelPositions(t *testing.T) {
 		if v.Status != model.StatusQueued {
 			t.Errorf("status = %q, want queued", v.Status)
 		}
+	}
+}
+
+// A playlists-only channel must not fetch or queue its uploads feed;
+// only its registered playlists sync (covered elsewhere).
+func TestSyncPlaylistsOnlySkipsUploads(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{
+		chURL: {Entries: []ytdlp.FlatEntry{
+			{ID: "a", URL: "https://w/a", Title: "A"},
+		}},
+	}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	if _, err := database.Exec(
+		"UPDATE channels SET playlists_only = 1 WHERE id = ?", ch.ID); err != nil {
+		t.Fatal(err)
+	}
+	ch.PlaylistsOnly = true
+
+	ctx := context.Background()
+	w.syncChannel(ctx, ch, "", "")
+
+	if len(src.fetched) != 0 {
+		t.Errorf("uploads feed fetched %d time(s), want 0", len(src.fetched))
+	}
+	var n int
+	if err := database.Get(&n, "SELECT COUNT(*) FROM videos"); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("%d videos queued, want 0", n)
+	}
+	var lastChecked *string
+	if err := database.Get(&lastChecked,
+		"SELECT last_checked_at FROM channels WHERE id = ?", ch.ID); err != nil {
+		t.Fatal(err)
+	}
+	if lastChecked == nil || *lastChecked == "" {
+		t.Error("last_checked_at must be set even when the feed is skipped")
+	}
+
+	// Flipping the flag back re-enables the feed.
+	if _, err := database.Exec(
+		"UPDATE channels SET playlists_only = 0 WHERE id = ?", ch.ID); err != nil {
+		t.Fatal(err)
+	}
+	ch.PlaylistsOnly = false
+	w.syncChannel(ctx, ch, "", "")
+	if len(src.fetched) != 1 {
+		t.Errorf("feed fetched %d time(s) after re-enable, want 1",
+			len(src.fetched))
 	}
 }
 

@@ -26,7 +26,10 @@ type Channel struct {
 	Subtitles            bool   `json:"subtitles" db:"subtitles"`
 	// DateAfter, when set (YYYY-MM-DD), is the earliest publication date
 	// checks will queue; empty means no limit.
-	DateAfter     string  `json:"date_after" db:"date_after"`
+	DateAfter string `json:"date_after" db:"date_after"`
+	// PlaylistsOnly skips the channel's uploads feed; only registered
+	// playlists are synced and downloaded.
+	PlaylistsOnly bool    `json:"playlists_only" db:"playlists_only"`
 	LastCheckedAt *string `json:"last_checked_at" db:"last_checked_at"`
 	CreatedAt     string  `json:"created_at" db:"created_at"`
 }

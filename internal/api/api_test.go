@@ -393,6 +393,47 @@ func TestChannelDateAfterSetting(t *testing.T) {
 	}
 }
 
+func TestChannelPlaylistsOnlySetting(t *testing.T) {
+	e := setup(t, false)
+	c := e.client(t)
+	e.register(t, c, "admin", "password123")
+
+	// Defaults to off.
+	res, data := e.req(t, c, "POST", "/api/channels", map[string]any{
+		"name": "PL", "url": "https://www.youtube.com/@pl",
+	})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d %s", res.StatusCode, data)
+	}
+	ch := decode(t, data)
+	chID := ch["id"].(string)
+	if ch["playlists_only"] != false {
+		t.Fatalf("playlists_only = %v, want false", ch["playlists_only"])
+	}
+
+	// Turn on via update; the flag survives a fetch.
+	res, data = e.req(t, c, "PUT", "/api/channels/"+chID, map[string]any{
+		"name": "PL", "url": "https://www.youtube.com/@pl",
+		"playlists_only": true,
+	})
+	if res.StatusCode != 200 || decode(t, data)["playlists_only"] != true {
+		t.Fatalf("enable: %d %s", res.StatusCode, data)
+	}
+	res, data = e.req(t, c, "GET", "/api/channels/"+chID, nil)
+	if res.StatusCode != 200 || decode(t, data)["playlists_only"] != true {
+		t.Fatalf("get: %d %s", res.StatusCode, data)
+	}
+
+	// Turning it off again.
+	res, data = e.req(t, c, "PUT", "/api/channels/"+chID, map[string]any{
+		"name": "PL", "url": "https://www.youtube.com/@pl",
+		"playlists_only": false,
+	})
+	if res.StatusCode != 200 || decode(t, data)["playlists_only"] != false {
+		t.Fatalf("disable: %d %s", res.StatusCode, data)
+	}
+}
+
 func TestQueueOrdering(t *testing.T) {
 	e := setup(t, false)
 	c := e.client(t)

@@ -22,6 +22,9 @@ type channelRequest struct {
 	// DateAfter, when set, is the earliest publication date to queue
 	// (YYYY-MM-DD). On create it defaults to today; empty means no limit.
 	DateAfter string `json:"date_after"`
+	// PlaylistsOnly skips the channel's uploads feed entirely; only
+	// registered playlists are synced and downloaded.
+	PlaylistsOnly bool `json:"playlists_only"`
 }
 
 type playlistRequest struct {
@@ -151,14 +154,16 @@ func (s *Server) createChannel(c *gin.Context) {
 		Format:               strings.TrimSpace(req.Format),
 		Subtitles:            req.Subtitles,
 		DateAfter:            dateAfter,
+		PlaylistsOnly:        req.PlaylistsOnly,
 		CreatedAt:            nowUTC(),
 	}
 	_, err := s.db.NamedExecContext(c.Request.Context(),
 		`INSERT INTO channels
 		 (id, name, url, owner_id, check_interval_seconds, max_height,
-		  format, subtitles, date_after, created_at)
+		  format, subtitles, date_after, playlists_only, created_at)
 		 VALUES (:id, :name, :url, :owner_id, :check_interval_seconds,
-		  :max_height, :format, :subtitles, :date_after, :created_at)`, ch)
+		  :max_height, :format, :subtitles, :date_after, :playlists_only,
+		  :created_at)`, ch)
 	if err != nil {
 		s.dbError(c, "create channel", err)
 		return
@@ -188,11 +193,12 @@ func (s *Server) updateChannel(c *gin.Context) {
 	interval := clampInterval(req.CheckIntervalSeconds, ch.CheckIntervalSeconds)
 	_, err := s.db.ExecContext(c.Request.Context(),
 		`UPDATE channels SET name = ?, url = ?, check_interval_seconds = ?,
-		 max_height = ?, format = ?, subtitles = ?, date_after = ?
+		 max_height = ?, format = ?, subtitles = ?, date_after = ?,
+		 playlists_only = ?
 		 WHERE id = ?`,
 		strings.TrimSpace(req.Name), strings.TrimSpace(req.URL), interval,
 		req.MaxHeight, strings.TrimSpace(req.Format), req.Subtitles,
-		dateAfter, ch.ID)
+		dateAfter, req.PlaylistsOnly, ch.ID)
 	if err != nil {
 		s.dbError(c, "update channel", err)
 		return
@@ -204,6 +210,7 @@ func (s *Server) updateChannel(c *gin.Context) {
 	ch.Format = strings.TrimSpace(req.Format)
 	ch.Subtitles = req.Subtitles
 	ch.DateAfter = dateAfter
+	ch.PlaylistsOnly = req.PlaylistsOnly
 	c.JSON(http.StatusOK, ch)
 }
 
