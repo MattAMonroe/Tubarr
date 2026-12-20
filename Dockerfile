@@ -18,11 +18,16 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tubarr ./cmd/tubarr
 FROM alpine:3.21
 # yt-dlp comes from pip, not apk: Alpine's package lags releases and old
 # versions silently return empty listings for some YouTube playlists.
+# The tubarr user runs as uid 1000 / gid 999 to match host-side user
+# mappings. The ffmpeg dependency chain claims gid 999 for the "ping"
+# group, which is dropped so the gid can be reused.
 RUN apk add --no-cache python3 py3-pip ffmpeg tzdata ca-certificates \
     && pip3 install --no-cache-dir --break-system-packages yt-dlp \
-    && adduser -D -u 10001 tubarr \
+    && { delgroup ping 2>/dev/null || true; } \
+    && addgroup -g 999 tubarr \
+    && adduser -D -u 1000 -G tubarr tubarr \
     && mkdir -p /data /config /db \
-    && chown -R 10001:10001 /data /config /db
+    && chown -R 1000:999 /data /config /db
 COPY --from=server /tubarr /usr/local/bin/tubarr
 USER tubarr
 WORKDIR /app
