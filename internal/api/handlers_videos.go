@@ -15,8 +15,8 @@ import (
 )
 
 const videoSelectCols = `v.id, v.channel_id, v.playlist_id, v.yt_id, v.title,
-	v.position, v.file_path, v.status, v.progress, v.attempts, v.error,
-	v.published_at, v.downloaded_at, v.created_at,
+	v.position, v.priority, v.file_path, v.status, v.progress, v.attempts,
+	v.error, v.published_at, v.downloaded_at, v.created_at,
 	c.name AS channel_name, COALESCE(p.name, '') AS playlist_name`
 
 const videoSelectFrom = ` FROM videos v
@@ -82,8 +82,14 @@ func (s *Server) listVideos(c *gin.Context) {
 	}
 
 	query := "SELECT " + videoSelectCols + videoSelectFrom +
-		" WHERE " + whereSQL +
-		" ORDER BY v.created_at DESC LIMIT ? OFFSET ?"
+		" WHERE " + whereSQL
+	if c.Query("order") == "queue" {
+		// Claim order the worker will use: highest priority first.
+		query += " ORDER BY v.priority DESC, v.created_at ASC"
+	} else {
+		query += " ORDER BY v.created_at DESC"
+	}
+	query += " LIMIT ? OFFSET ?"
 	args = append(args, limit, offset)
 
 	videos := []model.Video{}

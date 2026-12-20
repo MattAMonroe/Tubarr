@@ -260,7 +260,7 @@ export default function History() {
 
   return (
     <div>
-      <SectionHead index="03" kicker="Activity" title="History" />
+      <SectionHead index="04" kicker="Activity" title="History" />
       <div className="mb-6 flex gap-0 border-2 border-ink bg-paper shadow-brut-sm">
         {['videos', 'jobs'].map((t) => (
           <button

@@ -1,15 +1,22 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api, formatBytes, formatTime } from '../api.js';
 import { Card, ProgressBar, SectionHead, StatusBadge } from '../components/ui.jsx';
 
 const REFRESH_MS = 5000;
 
-function StatTile({ label, value, span = '', accent = false }) {
-  return (
+function StatTile({ label, value, span = '', accent = false, to }) {
+  const body = (
     <Card accent={accent} className={span}>
       <p className="label-caps">{label}</p>
       <p className="mt-2 text-5xl font-extrabold tracking-tightest">{value}</p>
     </Card>
+  );
+  if (!to) return body;
+  return (
+    <Link to={to} className="block transition-transform hover:-translate-y-0.5">
+      {body}
+    </Link>
   );
 }
 
@@ -44,15 +51,15 @@ export default function Dashboard() {
       <SectionHead index="01" kicker="Overview" title="Dashboard" />
 
       <div className="grid auto-rows-[minmax(120px,auto)] grid-cols-1 gap-5 md:grid-cols-4">
-        <StatTile label="Channels" value={stats.channels} />
-        <StatTile label="Playlists" value={stats.playlists} />
-        <StatTile label="Videos" value={stats.videos} accent />
+        <StatTile label="Channels" value={stats.channels} to="/channels" />
+        <StatTile label="Playlists" value={stats.playlists} to="/channels" />
+        <StatTile label="Videos" value={stats.videos} accent to="/history" />
         <StatTile label="Storage" value={formatBytes(stats.storage_bytes)} />
 
-        <StatTile label="Done" value={stats.done} />
-        <StatTile label="Queued" value={stats.queued} />
-        <StatTile label="Downloading" value={stats.downloading} />
-        <StatTile label="Failed" value={stats.failed} accent />
+        <StatTile label="Done" value={stats.done} to="/history" />
+        <StatTile label="Queued" value={stats.queued} to="/queue" />
+        <StatTile label="Downloading" value={stats.downloading} to="/queue" />
+        <StatTile label="Failed" value={stats.failed} accent to="/history" />
 
         <Card className="md:col-span-2 md:row-span-2" accent>
           <p className="label-caps mb-3">Recent jobs</p>

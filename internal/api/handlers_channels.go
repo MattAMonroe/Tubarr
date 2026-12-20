@@ -19,6 +19,9 @@ type channelRequest struct {
 	MaxHeight            int    `json:"max_height"`
 	Format               string `json:"format"`
 	Subtitles            bool   `json:"subtitles"`
+	// DateAfter, when set, is the earliest publication date to queue
+	// (YYYY-MM-DD). On create it defaults to today; empty means no limit.
+	DateAfter string `json:"date_after"`
 }
 
 type playlistRequest struct {
@@ -55,6 +58,31 @@ func clampInterval(req, fallback int) int {
 		return maxCheckIntervalSeconds
 	}
 	return req
+}
+
+// getChannel returns a single channel with counts; backs the channel
+// detail page.
+func (s *Server) getChannel(c *gin.Context) {
+	user := auth.CurrentUser(c)
+	query := "SELECT * FROM channels WHERE id = ?"
+	args := []any{c.Param("id")}
+	if user.Role != model.RoleAdmin {
+		query += " AND owner_id = ?"
+		args = append(args, user.ID)
+	}
+	var ch model.Channel
+	if err := s.db.GetContext(c.Request.Context(), &ch, query, args...); err != nil {
+		errJSON(c, http.StatusNotFound, "channel not found")
+		return
+	}
+	playlistCounts := countBy(c, s, "playlists", "channel_id")
+	stats := s.videoStats(c)
+	c.JSON(http.StatusOK, channelDTO{
+		Channel:       ch,
+		PlaylistCount: playlistCounts[ch.ID],
+		VideoCount:    stats.byChannel[ch.ID],
+		DoneCount:     stats.doneByChannel[ch.ID],
+	})
 }
 
 func (s *Server) listChannels(c *gin.Context) {
@@ -100,6 +128,15 @@ func (s *Server) createChannel(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "url must start with http")
 		return
 	}
+	dateAfter := strings.TrimSpace(req.DateAfter)
+	if dateAfter == "" {
+		// Default: only queue videos published from now on, so adding a
+		// channel does not immediately download its whole history.
+		dateAfter = time.Now().UTC().Format("2006-01-02")
+	} else if !validDate(dateAfter) {
+		errJSON(c, http.StatusBadRequest, "date_after must be YYYY-MM-DD")
+		return
+	}
 	interval := clampInterval(req.CheckIntervalSeconds,
 		int(s.cfg.Worker.DefaultCheckInterval.Seconds()))
 	user := auth.CurrentUser(c)
@@ -113,14 +150,15 @@ func (s *Server) createChannel(c *gin.Context) {
 		MaxHeight:            req.MaxHeight,
 		Format:               strings.TrimSpace(req.Format),
 		Subtitles:            req.Subtitles,
+		DateAfter:            dateAfter,
 		CreatedAt:            nowUTC(),
 	}
 	_, err := s.db.NamedExecContext(c.Request.Context(),
 		`INSERT INTO channels
 		 (id, name, url, owner_id, check_interval_seconds, max_height,
-		  format, subtitles, created_at)
+		  format, subtitles, date_after, created_at)
 		 VALUES (:id, :name, :url, :owner_id, :check_interval_seconds,
-		  :max_height, :format, :subtitles, :created_at)`, ch)
+		  :max_height, :format, :subtitles, :date_after, :created_at)`, ch)
 	if err != nil {
 		s.dbError(c, "create channel", err)
 		return
@@ -142,12 +180,19 @@ func (s *Server) updateChannel(c *gin.Context) {
 		errJSON(c, http.StatusBadRequest, "url must start with http")
 		return
 	}
+	dateAfter := strings.TrimSpace(req.DateAfter)
+	if dateAfter != "" && !validDate(dateAfter) {
+		errJSON(c, http.StatusBadRequest, "date_after must be YYYY-MM-DD")
+		return
+	}
 	interval := clampInterval(req.CheckIntervalSeconds, ch.CheckIntervalSeconds)
 	_, err := s.db.ExecContext(c.Request.Context(),
 		`UPDATE channels SET name = ?, url = ?, check_interval_seconds = ?,
-		 max_height = ?, format = ?, subtitles = ? WHERE id = ?`,
+		 max_height = ?, format = ?, subtitles = ?, date_after = ?
+		 WHERE id = ?`,
 		strings.TrimSpace(req.Name), strings.TrimSpace(req.URL), interval,
-		req.MaxHeight, strings.TrimSpace(req.Format), req.Subtitles, ch.ID)
+		req.MaxHeight, strings.TrimSpace(req.Format), req.Subtitles,
+		dateAfter, ch.ID)
 	if err != nil {
 		s.dbError(c, "update channel", err)
 		return
@@ -158,6 +203,7 @@ func (s *Server) updateChannel(c *gin.Context) {
 	ch.MaxHeight = req.MaxHeight
 	ch.Format = strings.TrimSpace(req.Format)
 	ch.Subtitles = req.Subtitles
+	ch.DateAfter = dateAfter
 	c.JSON(http.StatusOK, ch)
 }
 
@@ -175,20 +221,14 @@ func (s *Server) deleteChannel(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// downloadChannel starts a channel sync using the channel's stored
+// earliest-download date setting.
 func (s *Server) downloadChannel(c *gin.Context) {
 	ch, ok := s.ownedChannel(c)
 	if !ok {
 		return
 	}
-	var req struct {
-		DateAfter string `json:"date_after"`
-	}
-	_ = c.ShouldBindJSON(&req) // optional body
-	if req.DateAfter != "" && !validDate(req.DateAfter) {
-		errJSON(c, http.StatusBadRequest, "date_after must be YYYY-MM-DD")
-		return
-	}
-	jobID := s.triggers.TriggerChannelDownload(ch, req.DateAfter)
+	jobID := s.triggers.TriggerChannelDownload(ch, ch.DateAfter)
 	c.JSON(http.StatusAccepted, gin.H{"job_id": jobID})
 }
 

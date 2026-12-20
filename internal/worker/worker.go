@@ -157,7 +157,8 @@ func (w *Worker) syncDue(ctx context.Context) {
 			intervalDuration(ch.CheckIntervalSeconds), now) {
 			continue
 		}
-		w.syncChannel(ctx, ch, "", "")
+		// Periodic checks honor the channel's earliest-download date.
+		w.syncChannel(ctx, ch, ch.DateAfter, "")
 	}
 
 	var playlists []model.Playlist
@@ -406,7 +407,8 @@ func (w *Worker) claimNext(ctx context.Context) (model.Video, bool) {
 	for attempt := 0; attempt < 8; attempt++ {
 		var v model.Video
 		err := w.db.GetContext(ctx, &v, videoSelectSQL+
-			" WHERE status = ? ORDER BY created_at LIMIT 1", model.StatusQueued)
+			" WHERE status = ? ORDER BY priority DESC, created_at LIMIT 1",
+			model.StatusQueued)
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.Video{}, false
 		}
@@ -432,8 +434,8 @@ func (w *Worker) claimNext(ctx context.Context) (model.Video, bool) {
 }
 
 const videoSelectSQL = `SELECT id, channel_id, playlist_id, yt_id, title,
-	position, file_path, status, progress, attempts, error, published_at,
-	downloaded_at, created_at FROM videos`
+	position, priority, file_path, status, progress, attempts, error,
+	published_at, downloaded_at, created_at FROM videos`
 
 func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 	var channelName string

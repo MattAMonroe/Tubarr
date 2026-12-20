@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -204,6 +205,10 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 	}
 	ch := decode(t, data)
 	chID := ch["id"].(string)
+	// Default earliest-download date is today (UTC).
+	if ch["date_after"] != time.Now().UTC().Format("2006-01-02") {
+		t.Errorf("date_after = %v, want today", ch["date_after"])
+	}
 
 	// List channels with counts.
 	res, data = e.req(t, c, "GET", "/api/channels", nil)
@@ -234,9 +239,8 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 		t.Fatalf("playlists = %s", data)
 	}
 
-	// Trigger downloads.
-	res, data = e.req(t, c, "POST", "/api/channels/"+chID+"/download",
-		map[string]string{"date_after": "2026-01-01"})
+	// Trigger downloads: the channel's stored date_after is used.
+	res, data = e.req(t, c, "POST", "/api/channels/"+chID+"/download", nil)
 	if res.StatusCode != http.StatusAccepted {
 		t.Fatalf("channel download: %d %s", res.StatusCode, data)
 	}
@@ -245,8 +249,9 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 	}
 	e.trigger.mu.Lock()
 	if len(e.trigger.channelCalls) != 1 ||
-		e.trigger.dateAfters[0] != "2026-01-01" {
-		t.Errorf("trigger calls = %+v", e.trigger)
+		e.trigger.dateAfters[0] != ch["date_after"].(string) {
+		t.Errorf("trigger calls = %+v, dateAfters = %v",
+			e.trigger.channelCalls, e.trigger.dateAfters)
 	}
 	e.trigger.mu.Unlock()
 
@@ -260,11 +265,21 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 	}
 	e.trigger.mu.Unlock()
 
-	// Bad date rejected.
-	res, _ = e.req(t, c, "POST", "/api/channels/"+chID+"/download",
-		map[string]string{"date_after": "not-a-date"})
+	// Bad date on create and update is rejected.
+	res, _ = e.req(t, c, "POST", "/api/channels", map[string]any{
+		"name": "Bad", "url": "https://x.example/@bad",
+		"date_after": "not-a-date",
+	})
 	if res.StatusCode != http.StatusBadRequest {
-		t.Errorf("bad date: %d, want 400", res.StatusCode)
+		t.Errorf("bad date create: %d, want 400", res.StatusCode)
+	}
+	res, _ = e.req(t, c, "PUT", "/api/channels/"+chID, map[string]any{
+		"name":       "Test Channel",
+		"url":        "https://www.youtube.com/@test/videos",
+		"date_after": "nope",
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad date update: %d, want 400", res.StatusCode)
 	}
 
 	// Seed videos directly and exercise listing/retry/delete.
@@ -332,6 +347,107 @@ func insertVideo(t *testing.T, database *sqlx.DB, channelID, ytID, title,
 		t.Fatal(err)
 	}
 	return v
+}
+
+func TestChannelDateAfterSetting(t *testing.T) {
+	e := setup(t, false)
+	c := e.client(t)
+	e.register(t, c, "admin", "password123")
+
+	res, data := e.req(t, c, "POST", "/api/channels", map[string]any{
+		"name": "Dated", "url": "https://www.youtube.com/@dated",
+		"date_after": "2020-05-04",
+	})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d %s", res.StatusCode, data)
+	}
+	ch := decode(t, data)
+	chID := ch["id"].(string)
+	if ch["date_after"] != "2020-05-04" {
+		t.Fatalf("date_after = %v", ch["date_after"])
+	}
+
+	// Single-channel fetch.
+	res, data = e.req(t, c, "GET", "/api/channels/"+chID, nil)
+	if res.StatusCode != 200 {
+		t.Fatalf("get channel: %d", res.StatusCode)
+	}
+	if decode(t, data)["date_after"] != "2020-05-04" {
+		t.Errorf("get date_after = %v", decode(t, data)["date_after"])
+	}
+
+	// Update changes the date; empty string clears it.
+	res, data = e.req(t, c, "PUT", "/api/channels/"+chID, map[string]any{
+		"name": "Dated", "url": "https://www.youtube.com/@dated",
+		"date_after": "2021-01-01",
+	})
+	if res.StatusCode != 200 || decode(t, data)["date_after"] != "2021-01-01" {
+		t.Fatalf("update: %d %s", res.StatusCode, data)
+	}
+	res, data = e.req(t, c, "PUT", "/api/channels/"+chID, map[string]any{
+		"name": "Dated", "url": "https://www.youtube.com/@dated",
+		"date_after": "",
+	})
+	if res.StatusCode != 200 || decode(t, data)["date_after"] != "" {
+		t.Fatalf("clear: %d %s", res.StatusCode, data)
+	}
+}
+
+func TestQueueOrdering(t *testing.T) {
+	e := setup(t, false)
+	c := e.client(t)
+	e.register(t, c, "admin", "password123")
+
+	res, data := e.req(t, c, "POST", "/api/channels", map[string]any{
+		"name": "Q", "url": "https://www.youtube.com/@q",
+	})
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d %s", res.StatusCode, data)
+	}
+	chID := decode(t, data)["id"].(string)
+
+	a := insertVideo(t, e.db, chID, "qa", "A", model.StatusQueued)
+	b := insertVideo(t, e.db, chID, "qb", "B", model.StatusQueued)
+	d := insertVideo(t, e.db, chID, "qd", "D", model.StatusQueued)
+	// Distinct created_at values keep the tie-break deterministic.
+	for i, v := range []model.Video{a, b, d} {
+		if _, err := e.db.Exec("UPDATE videos SET created_at = ? WHERE id = ?",
+			fmt.Sprintf("2026-01-0%dT00:00:00Z", i+1), v.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Default queue order is creation order (oldest first).
+	_, data = e.req(t, c, "GET", "/api/videos?status=queued&order=queue", nil)
+	vlist := decode(t, data)
+	items := vlist["items"].([]any)
+	if items[0].(map[string]any)["yt_id"] != "qa" {
+		t.Fatalf("queue order = %v, want qa first", items)
+	}
+
+	// Reorder: D, A, B.
+	res, _ = e.req(t, c, "PUT", "/api/queue",
+		map[string]any{"ids": []string{d.ID, a.ID, b.ID}})
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("reorder: %d", res.StatusCode)
+	}
+	_, data = e.req(t, c, "GET", "/api/videos?status=queued&order=queue", nil)
+	vlist = decode(t, data)
+	items = vlist["items"].([]any)
+	got := []string{}
+	for _, it := range items {
+		got = append(got, it.(map[string]any)["yt_id"].(string))
+	}
+	if len(got) != 3 || got[0] != "qd" || got[1] != "qa" || got[2] != "qb" {
+		t.Fatalf("reordered = %v, want [qd qa qb]", got)
+	}
+
+	// Unknown ids are rejected.
+	res, _ = e.req(t, c, "PUT", "/api/queue",
+		map[string]any{"ids": []string{a.ID, "nope"}})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("reorder with bad id: %d, want 400", res.StatusCode)
+	}
 }
 
 func TestOwnershipEnforced(t *testing.T) {

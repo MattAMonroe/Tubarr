@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import {
   Button,
@@ -21,6 +22,10 @@ const HEIGHTS = [
   { value: 480, label: '480p' },
 ];
 
+export function todayStr() {
+  return new Date().toISOString().slice(0, 10);
+}
+
 const emptyItem = {
   name: '',
   url: '',
@@ -28,9 +33,10 @@ const emptyItem = {
   max_height: 0,
   format: '',
   subtitles: false,
+  date_after: todayStr(),
 };
 
-function ItemForm({ value, onChange, submitLabel, onSubmit, busy }) {
+function ItemForm({ value, onChange, submitLabel, onSubmit, busy, showDate }) {
   const set = (patch) => onChange({ ...value, ...patch });
   return (
     <form
@@ -84,6 +90,18 @@ function ItemForm({ value, onChange, submitLabel, onSubmit, busy }) {
           placeholder="bestvideo*+bestaudio/best"
         />
       </Field>
+      {showDate && (
+        <Field
+          label="Download from date"
+          hint="Only queue videos published on or after this date. Empty means no limit."
+        >
+          <Input
+            type="date"
+            value={value.date_after}
+            onChange={(e) => set({ date_after: e.target.value })}
+          />
+        </Field>
+      )}
       <Checkbox
         label="Download subtitles"
         checked={value.subtitles}
@@ -104,6 +122,7 @@ function toForm(channel) {
     max_height: channel.max_height,
     format: channel.format,
     subtitles: channel.subtitles,
+    date_after: channel.date_after || '',
   };
 }
 
@@ -115,6 +134,7 @@ function fromForm(form) {
     max_height: form.max_height,
     format: form.format,
     subtitles: form.subtitles,
+    date_after: form.date_after || '',
   };
 }
 
@@ -171,7 +191,6 @@ function ChannelCard({ channel, playlists, onChanged, onError }) {
   const [form, setForm] = useState(() => toForm(channel));
   const [addingPlaylist, setAddingPlaylist] = useState(false);
   const [playlistForm, setPlaylistForm] = useState(emptyItem);
-  const [dateAfter, setDateAfter] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => setForm(toForm(channel)), [channel]);
@@ -204,27 +223,25 @@ function ChannelCard({ channel, playlists, onChanged, onError }) {
     <Card className="mb-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h3 className="text-2xl font-extrabold uppercase tracking-tight">
+          <Link
+            to={`/channels/${channel.id}`}
+            className="text-2xl font-extrabold uppercase tracking-tight hover:text-red"
+          >
             {channel.name}
-          </h3>
+          </Link>
           <p className="truncate text-xs text-smoke">{channel.url}</p>
           <p className="label-caps mt-1">
             {channel.playlist_count} playlists · {channel.video_count} videos ·{' '}
             {channel.done_count} done · checks every{' '}
-            {Math.round(channel.check_interval_seconds / 3600)}h
+            {Math.round(channel.check_interval_seconds / 3600)}h · from{' '}
+            {channel.date_after || 'beginning'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="date"
-            value={dateAfter}
-            onChange={(e) => setDateAfter(e.target.value)}
-            className="border-2 border-ink bg-cream px-2 py-1.5 text-xs"
-            title="Only download videos from this date forward"
-          />
           <Button
             disabled={busy}
-            onClick={() => act(() => api.downloadChannel(channel.id, dateAfter))}
+            onClick={() => act(() => api.downloadChannel(channel.id))}
+            title="Queue videos from the channel's download-from date"
           >
             Download all
           </Button>
@@ -291,6 +308,7 @@ function ChannelCard({ channel, playlists, onChanged, onError }) {
             submitLabel="Save changes"
             onSubmit={save}
             busy={busy}
+            showDate
           />
         </Modal>
       )}
@@ -377,6 +395,7 @@ export default function Channels() {
             submitLabel="Add channel"
             onSubmit={createChannel}
             busy={busy}
+            showDate
           />
         </Modal>
       )}

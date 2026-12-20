@@ -5,6 +5,8 @@ import Layout from './components/Layout.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Channels from './pages/Channels.jsx';
+import ChannelDetail from './pages/ChannelDetail.jsx';
+import Queue from './pages/Queue.jsx';
 import History from './pages/History.jsx';
 
 export const AuthContext = createContext(null);
@@ -41,6 +43,8 @@ export default function App() {
             <Routes>
               <Route path="/" element={<Dashboard />} />
               <Route path="/channels" element={<Channels />} />
+              <Route path="/channels/:id" element={<ChannelDetail />} />
+              <Route path="/queue" element={<Queue />} />
               <Route path="/history" element={<History />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>

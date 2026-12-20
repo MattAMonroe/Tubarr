@@ -6,6 +6,7 @@ import { api } from '../api.js';
 const LINKS = [
   { to: '/', label: 'Dashboard' },
   { to: '/channels', label: 'Channels' },
+  { to: '/queue', label: 'Queue' },
   { to: '/history', label: 'History' },
 ];
 

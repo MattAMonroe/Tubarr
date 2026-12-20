@@ -320,6 +320,66 @@ func TestSyncDueCreatesCheckJobs(t *testing.T) {
 	}
 }
 
+// Queued videos with higher priority are claimed first, regardless of
+// created_at.
+func TestClaimNextRespectsPriority(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{flat: map[string]*ytdlp.FlatMeta{}}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	low := seedVideo(t, database, ch, "low", "Low", 1)
+	high := seedVideo(t, database, ch, "high", "High", 2)
+	database.Exec("UPDATE videos SET created_at = '2026-01-01T00:00:00Z' "+
+		"WHERE id IN (?, ?)", low.ID, high.ID)
+	database.Exec("UPDATE videos SET priority = 5 WHERE id = ?", high.ID)
+
+	v, ok := w.claimNext(context.Background())
+	if !ok {
+		t.Fatal("claimNext found nothing")
+	}
+	if v.YtID != "high" {
+		t.Errorf("claimed %s, want high (priority)", v.YtID)
+	}
+	v, ok = w.claimNext(context.Background())
+	if !ok {
+		t.Fatal("claimNext found nothing")
+	}
+	if v.YtID != "low" {
+		t.Errorf("claimed %s, want low", v.YtID)
+	}
+}
+
+// Periodic checks must honor the channel's date_after setting: videos
+// published before the cutoff are not queued.
+func TestSyncDueRespectsChannelDateAfter(t *testing.T) {
+	database := testDB(t)
+	src := &fakeSource{
+		flat: map[string]*ytdlp.FlatMeta{
+			chURL: {Entries: []ytdlp.FlatEntry{
+				{ID: "old", URL: "https://w/old", Title: "Old", Type: "url"},
+				{ID: "new", URL: "https://w/new", Title: "New", Type: "url"},
+			}},
+		},
+		videos: map[string]*ytdlp.VideoMeta{
+			"https://w/old": {ID: "old", UploadDate: "20200101"},
+			"https://w/new": {ID: "new", UploadDate: "20261201"},
+		},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	database.Exec("UPDATE channels SET date_after = '2026-01-01' WHERE id = ?",
+		ch.ID)
+
+	w.syncDue(context.Background())
+
+	var videos []model.Video
+	database.Select(&videos, "SELECT * FROM videos")
+	if len(videos) != 1 || videos[0].YtID != "new" {
+		t.Fatalf("date_after not honored by syncDue: %+v", videos)
+	}
+}
+
 func TestSyncDateFilter(t *testing.T) {
 	database := testDB(t)
 	src := &fakeSource{

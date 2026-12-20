@@ -16,16 +16,19 @@ const (
 
 // Channel is a registered YouTube channel tracked for new videos.
 type Channel struct {
-	ID                   string  `json:"id" db:"id"`
-	Name                 string  `json:"name" db:"name"`
-	URL                  string  `json:"url" db:"url"`
-	OwnerID              string  `json:"owner_id" db:"owner_id"`
-	CheckIntervalSeconds int     `json:"check_interval_seconds" db:"check_interval_seconds"`
-	MaxHeight            int     `json:"max_height" db:"max_height"`
-	Format               string  `json:"format" db:"format"`
-	Subtitles            bool    `json:"subtitles" db:"subtitles"`
-	LastCheckedAt        *string `json:"last_checked_at" db:"last_checked_at"`
-	CreatedAt            string  `json:"created_at" db:"created_at"`
+	ID                   string `json:"id" db:"id"`
+	Name                 string `json:"name" db:"name"`
+	URL                  string `json:"url" db:"url"`
+	OwnerID              string `json:"owner_id" db:"owner_id"`
+	CheckIntervalSeconds int    `json:"check_interval_seconds" db:"check_interval_seconds"`
+	MaxHeight            int    `json:"max_height" db:"max_height"`
+	Format               string `json:"format" db:"format"`
+	Subtitles            bool   `json:"subtitles" db:"subtitles"`
+	// DateAfter, when set (YYYY-MM-DD), is the earliest publication date
+	// checks will queue; empty means no limit.
+	DateAfter     string  `json:"date_after" db:"date_after"`
+	LastCheckedAt *string `json:"last_checked_at" db:"last_checked_at"`
+	CreatedAt     string  `json:"created_at" db:"created_at"`
 }
 
 // Playlist is a registered playlist belonging to a channel.
@@ -53,6 +56,7 @@ type Video struct {
 	YtID         string  `json:"yt_id" db:"yt_id"`
 	Title        string  `json:"title" db:"title"`
 	Position     int     `json:"position" db:"position"`
+	Priority     int     `json:"priority" db:"priority"`
 	FilePath     string  `json:"file_path" db:"file_path"`
 	Status       string  `json:"status" db:"status"`
 	Progress     int     `json:"progress" db:"progress"`

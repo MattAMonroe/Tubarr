@@ -27,15 +27,14 @@ export const api = {
   stats: () => request('/stats'),
 
   channels: () => request('/channels'),
+  channel: (id) => request(`/channels/${id}`),
   createChannel: (data) => request('/channels', { method: 'POST', body: data }),
   updateChannel: (id, data) =>
     request(`/channels/${id}`, { method: 'PUT', body: data }),
   deleteChannel: (id) => request(`/channels/${id}`, { method: 'DELETE' }),
-  downloadChannel: (id, dateAfter) =>
-    request(`/channels/${id}/download`, {
-      method: 'POST',
-      body: { date_after: dateAfter || '' },
-    }),
+  // Uses the channel's stored earliest-download date setting.
+  downloadChannel: (id) =>
+    request(`/channels/${id}/download`, { method: 'POST', body: {} }),
 
   playlists: (channelId) => request(`/channels/${channelId}/playlists`),
   createPlaylist: (channelId, data) =>
@@ -50,6 +49,10 @@ export const api = {
     request('/videos?' + new URLSearchParams(params)),
   deleteVideo: (id) => request(`/videos/${id}`, { method: 'DELETE' }),
   retryVideo: (id) => request(`/videos/${id}/retry`, { method: 'POST' }),
+
+  // Rewrites the download queue order; ids must be the full list of
+  // queued videos, first id downloads first.
+  setQueueOrder: (ids) => request('/queue', { method: 'PUT', body: { ids } }),
 
   jobs: (limit = 50) => request(`/jobs?limit=${limit}`),
   job: (id) => request(`/jobs/${id}`),

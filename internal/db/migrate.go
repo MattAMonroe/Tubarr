@@ -89,15 +89,32 @@ func Migrate(db *sqlx.DB) error {
 func NewID() string { return uuid.NewString() }
 
 // splitStatements breaks a migration file into individual statements.
-// Migrations are simple DDL; a semicolon at end of line is the delimiter.
+// Migrations are simple DDL; a semicolon is the delimiter. "--" comments
+// run to end of line and are stripped before splitting.
 func splitStatements(content string) []string {
-	var out []string
-	for _, line := range strings.Split(content, ";") {
-		stmt := strings.TrimSpace(line)
-		if stmt == "" {
+	var (
+		out  []string
+		stmt strings.Builder
+	)
+	for i := 0; i < len(content); i++ {
+		if i+1 < len(content) && content[i] == '-' && content[i+1] == '-' {
+			for i < len(content) && content[i] != '\n' {
+				i++
+			}
+			i--
 			continue
 		}
-		out = append(out, stmt)
+		if content[i] == ';' {
+			if s := strings.TrimSpace(stmt.String()); s != "" {
+				out = append(out, s)
+			}
+			stmt.Reset()
+			continue
+		}
+		stmt.WriteByte(content[i])
+	}
+	if s := strings.TrimSpace(stmt.String()); s != "" {
+		out = append(out, s)
 	}
 	return out
 }
