@@ -9,6 +9,8 @@ downloads/ChannelName/PlaylistName/01_Video Title.webm
 
 Videos outside any registered playlist land in `ChannelName/Uploads/`.
 
+![Tubarr dashboard](docs/screenshot.png)
+
 ## Stack
 
 - Go: gin (HTTP), viper (config), slog (logging), sqlx + SQLite/Postgres
