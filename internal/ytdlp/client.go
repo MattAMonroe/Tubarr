@@ -52,6 +52,9 @@ type VideoMeta struct {
 	UploadDate string `json:"upload_date"` // YYYYMMDD, empty if unknown
 	Duration   int    `json:"duration"`
 	Channel    string `json:"channel"`
+	// Thumbnails lists the video's thumbnail variants; the top-level
+	// thumbnail URL is always also the first entry.
+	Thumbnails []Thumbnail `json:"thumbnails"`
 }
 
 // Client runs the yt-dlp binary.
@@ -101,6 +104,29 @@ func (c *Client) VideoMetadata(ctx context.Context, url string) (*VideoMeta, err
 		return nil, fmt.Errorf("decode video metadata: %w", err)
 	}
 	return &meta, nil
+}
+
+// ChannelMetadata fetches the channel page for its artwork. The video
+// list is not enumerated (--playlist-items 0), so this stays cheap.
+func (c *Client) ChannelMetadata(ctx context.Context, url string) (*ChannelMeta, error) {
+	ctx, cancel := context.WithTimeout(ctx, metadataTimeout)
+	defer cancel()
+
+	out, err := c.run(ctx, []string{"-J", "--playlist-items", "0",
+		"--no-warnings", "--", url})
+	if err != nil {
+		return nil, fmt.Errorf("channel metadata %s: %w", url, err)
+	}
+	var meta ChannelMeta
+	if err := json.Unmarshal(out, &meta); err != nil {
+		return nil, fmt.Errorf("decode channel metadata: %w", err)
+	}
+	return &meta, nil
+}
+
+// FetchImage downloads an image URL; see the package-level FetchImage.
+func (c *Client) FetchImage(ctx context.Context, url string) ([]byte, error) {
+	return FetchImage(ctx, url)
 }
 
 var progressRe = regexp.MustCompile(`\[download\]\s+([0-9.]+)%`)

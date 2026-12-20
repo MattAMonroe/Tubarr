@@ -168,6 +168,9 @@ func (s *Server) createChannel(c *gin.Context) {
 		s.dbError(c, "create channel", err)
 		return
 	}
+	// Fetch avatar/banner artwork in the background, ahead of the
+	// channel's first scheduled check.
+	s.triggers.TriggerChannelArtwork(ch)
 	c.JSON(http.StatusCreated, ch)
 }
 

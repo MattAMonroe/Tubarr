@@ -204,3 +204,81 @@ func TestVideoMetadataArgs(t *testing.T) {
 		t.Errorf("args:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestChannelMetadataArgs(t *testing.T) {
+	const url = "https://www.youtube.com/@chan/videos"
+	bin, argFile := fakeBin(t,
+		`{"thumbnails":[{"id":"avatar_uncropped","url":"https://img/a"}]}`)
+	c := New(bin, discardLogger())
+
+	meta, err := c.ChannelMetadata(context.Background(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := meta.AvatarURL(); got != "https://img/a" {
+		t.Errorf("avatar = %q", got)
+	}
+	// --playlist-items 0 keeps the fetch to metadata: no video list.
+	want := []string{"-J", "--playlist-items", "0", "--no-warnings", "--", url}
+	if got := recordedArgs(t, argFile); !slices.Equal(got, want) {
+		t.Errorf("args:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestChannelMetaSelection(t *testing.T) {
+	m := &ChannelMeta{Thumbnails: []Thumbnail{
+		{ID: "0", URL: "https://img/crop", Width: 1060, Height: 175},
+		{ID: "banner_uncropped", URL: "https://img/banner"},
+		{ID: "7", URL: "https://img/avatar900", Width: 900, Height: 900},
+		{ID: "avatar_uncropped", URL: "https://img/avatar"},
+	}}
+	if got := m.AvatarURL(); got != "https://img/avatar" {
+		t.Errorf("avatar = %q, want the uncropped variant", got)
+	}
+	if got := m.BannerURL(); got != "https://img/banner" {
+		t.Errorf("banner = %q, want the uncropped variant", got)
+	}
+
+	// Without the named variants: largest square for avatar, widest
+	// for banner.
+	m = &ChannelMeta{Thumbnails: []Thumbnail{
+		{URL: "https://img/small", Width: 100, Height: 100},
+		{URL: "https://img/big", Width: 900, Height: 900},
+		{URL: "https://img/wide", Width: 2000, Height: 300},
+	}}
+	if got := m.AvatarURL(); got != "https://img/big" {
+		t.Errorf("avatar = %q, want the largest square", got)
+	}
+	if got := m.BannerURL(); got != "https://img/wide" {
+		t.Errorf("banner = %q, want the widest", got)
+	}
+
+	var nilMeta *ChannelMeta
+	if nilMeta.AvatarURL() != "" || nilMeta.BannerURL() != "" {
+		t.Error("nil meta must yield empty URLs")
+	}
+}
+
+func TestPickVideoThumbnail(t *testing.T) {
+	thumbs := []Thumbnail{
+		{URL: "https://img/hq720.jpg", Width: 720, Height: 404},
+		{URL: "https://img/maxresdefault.webp", Width: 1920, Height: 1080},
+		{URL: "https://img/hqdefault.jpg", Width: 480, Height: 360},
+	}
+	if got := PickVideoThumbnail(thumbs); got != "https://img/maxresdefault.webp" {
+		t.Errorf("pick = %q, want maxresdefault", got)
+	}
+	// Falls back through the named variants, then to the largest.
+	if got := PickVideoThumbnail(thumbs[2:]); got != "https://img/hqdefault.jpg" {
+		t.Errorf("pick = %q, want hqdefault", got)
+	}
+	if got := PickVideoThumbnail([]Thumbnail{
+		{URL: "https://img/a", Width: 100, Height: 100},
+		{URL: "https://img/b", Width: 300, Height: 200},
+	}); got != "https://img/b" {
+		t.Errorf("pick = %q, want the largest unnamed", got)
+	}
+	if got := PickVideoThumbnail(nil); got != "" {
+		t.Errorf("pick = %q, want empty", got)
+	}
+}

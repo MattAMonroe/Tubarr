@@ -27,6 +27,13 @@ type fakeTrigger struct {
 	channelCalls []model.Channel
 	dateAfters   []string
 	playlistIDs  []string
+	artworkCalls []model.Channel
+}
+
+func (f *fakeTrigger) TriggerChannelArtwork(ch model.Channel) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.artworkCalls = append(f.artworkCalls, ch)
 }
 
 func (f *fakeTrigger) TriggerChannelDownload(ch model.Channel, dateAfter string) string {
@@ -208,6 +215,10 @@ func TestChannelPlaylistAndVideoFlow(t *testing.T) {
 	// Default earliest-download date is today (UTC).
 	if ch["date_after"] != time.Now().UTC().Format("2006-01-02") {
 		t.Errorf("date_after = %v, want today", ch["date_after"])
+	}
+	// Creating a channel kicks off an artwork fetch.
+	if len(e.trigger.artworkCalls) != 1 {
+		t.Errorf("artwork triggers = %d, want 1", len(e.trigger.artworkCalls))
 	}
 
 	// List channels with counts.

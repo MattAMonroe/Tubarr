@@ -11,6 +11,12 @@ Videos outside any registered playlist land in `ChannelName/Uploads/`.
 A channel can be set to playlists-only mode to skip its uploads feed
 entirely and download only its registered playlists.
 
+Tubarr writes Jellyfin-friendly artwork alongside the media: channel
+avatar and banner are saved as `poster.jpg`, `folder.jpg`, and
+`fanart.jpg` in the channel folder, and each downloaded video gets a
+`<video>-poster.<ext>` thumbnail next to its file, so a Jellyfin
+library scan recognizes everything without extra metadata.
+
 ![Tubarr dashboard](docs/screenshot.png)
 
 ## Stack

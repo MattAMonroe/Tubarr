@@ -20,6 +20,7 @@ import (
 type DownloadTrigger interface {
 	TriggerChannelDownload(channel model.Channel, dateAfter string) string
 	TriggerPlaylistDownload(pl model.Playlist) string
+	TriggerChannelArtwork(channel model.Channel)
 }
 
 type Server struct {

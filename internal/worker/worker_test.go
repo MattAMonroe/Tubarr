@@ -23,11 +23,14 @@ import (
 
 // fakeSource implements MetadataSource with in-memory fixtures.
 type fakeSource struct {
-	flat    map[string]*ytdlp.FlatMeta
-	videos  map[string]*ytdlp.VideoMeta
-	dlErrs  map[string]error
-	gotOpts []ytdlp.FormatOptions
-	fetched []string // URLs FlatMetadata was called with
+	flat       map[string]*ytdlp.FlatMeta
+	videos     map[string]*ytdlp.VideoMeta
+	chanMeta   map[string]*ytdlp.ChannelMeta
+	imgs       map[string][]byte
+	dlErrs     map[string]error
+	gotOpts    []ytdlp.FormatOptions
+	fetched    []string // URLs FlatMetadata was called with
+	imgFetches int      // FetchImage call count
 }
 
 func (f *fakeSource) FlatMetadata(_ context.Context, url string) (*ytdlp.FlatMeta, error) {
@@ -43,6 +46,21 @@ func (f *fakeSource) VideoMetadata(_ context.Context, url string) (*ytdlp.VideoM
 		return m, nil
 	}
 	return nil, fmt.Errorf("no video meta for %s", url)
+}
+
+func (f *fakeSource) ChannelMetadata(_ context.Context, url string) (*ytdlp.ChannelMeta, error) {
+	if m, ok := f.chanMeta[url]; ok {
+		return m, nil
+	}
+	return nil, fmt.Errorf("no channel meta for %s", url)
+}
+
+func (f *fakeSource) FetchImage(_ context.Context, url string) ([]byte, error) {
+	f.imgFetches++
+	if d, ok := f.imgs[url]; ok {
+		return d, nil
+	}
+	return nil, fmt.Errorf("no image for %s", url)
 }
 
 func (f *fakeSource) Download(_ context.Context, url, outPath string,
@@ -247,6 +265,88 @@ func TestSyncPlaylistsOnlySkipsUploads(t *testing.T) {
 	if len(src.fetched) != 1 {
 		t.Errorf("feed fetched %d time(s) after re-enable, want 1",
 			len(src.fetched))
+	}
+}
+
+// Channel artwork must land as Jellyfin-recognised sidecars in the
+// channel folder: poster.jpg + folder.jpg from the avatar, fanart.jpg
+// from the banner. A second run must not refetch.
+func TestChannelArtworkSaved(t *testing.T) {
+	database := testDB(t)
+	feed := ytdlp.ChannelFeedURL(chURL)
+	src := &fakeSource{
+		chanMeta: map[string]*ytdlp.ChannelMeta{feed: {Thumbnails: []ytdlp.Thumbnail{
+			{ID: "0", URL: "https://img/crop", Width: 1060, Height: 175},
+			{ID: "banner_uncropped", URL: "https://img/banner"},
+			{ID: "7", URL: "https://img/avatar900", Width: 900, Height: 900},
+			{ID: "avatar_uncropped", URL: "https://img/avatar"},
+		}}},
+		imgs: map[string][]byte{
+			"https://img/avatar": []byte("AVATAR"),
+			"https://img/banner": []byte("BANNER"),
+		},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+
+	ctx := context.Background()
+	w.ensureChannelArtwork(ctx, ch)
+
+	dir := filepath.Join(w.downloadsDir, "Test Channel")
+	for name, want := range map[string]string{
+		"poster.jpg": "AVATAR",
+		"folder.jpg": "AVATAR",
+		"fanart.jpg": "BANNER",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if string(got) != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+
+	before := src.imgFetches
+	w.ensureChannelArtwork(ctx, ch)
+	if src.imgFetches != before {
+		t.Error("artwork refetched despite poster.jpg existing")
+	}
+}
+
+// A completed download must save the video thumbnail as
+// <name>-poster.<ext> beside the media file.
+func TestVideoPosterSaved(t *testing.T) {
+	database := testDB(t)
+	watch := "https://www.youtube.com/watch?v=good"
+	src := &fakeSource{
+		flat: map[string]*ytdlp.FlatMeta{},
+		videos: map[string]*ytdlp.VideoMeta{watch: {Thumbnails: []ytdlp.Thumbnail{
+			{URL: "https://img/hq.jpg"},
+			{URL: "https://img/maxresdefault.webp"},
+		}}},
+		imgs: map[string][]byte{
+			"https://img/maxresdefault.webp": []byte("POSTER"),
+		},
+	}
+	w := newTestWorker(t, database, src)
+	ch := seedChannel(t, database, chURL)
+	seedVideo(t, database, ch, "good", "Good Video", 1)
+
+	ctx := context.Background()
+	got, ok := w.claimNext(ctx)
+	if !ok {
+		t.Fatal("claim found nothing")
+	}
+	w.executeDownload(ctx, got)
+
+	data, err := os.ReadFile(filepath.Join(w.downloadsDir,
+		"Test Channel", "Uploads", "01_Good Video-poster.webp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "POSTER" {
+		t.Errorf("poster = %q, want POSTER", data)
 	}
 }
 
@@ -753,6 +853,14 @@ func (s *blockingSource) FlatMetadata(context.Context, string) (*ytdlp.FlatMeta,
 }
 
 func (s *blockingSource) VideoMetadata(context.Context, string) (*ytdlp.VideoMeta, error) {
+	return nil, fmt.Errorf("unused")
+}
+
+func (s *blockingSource) ChannelMetadata(context.Context, string) (*ytdlp.ChannelMeta, error) {
+	return nil, fmt.Errorf("unused")
+}
+
+func (s *blockingSource) FetchImage(context.Context, string) ([]byte, error) {
 	return nil, fmt.Errorf("unused")
 }
 

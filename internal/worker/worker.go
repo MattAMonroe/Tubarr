@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -27,6 +28,8 @@ import (
 type MetadataSource interface {
 	FlatMetadata(ctx context.Context, url string) (*ytdlp.FlatMeta, error)
 	VideoMetadata(ctx context.Context, url string) (*ytdlp.VideoMeta, error)
+	ChannelMetadata(ctx context.Context, url string) (*ytdlp.ChannelMeta, error)
+	FetchImage(ctx context.Context, url string) ([]byte, error)
 	Download(ctx context.Context, url, outPath string,
 		opts ytdlp.FormatOptions, onProgress func(pct int)) error
 }
@@ -204,6 +207,106 @@ func (w *Worker) TriggerPlaylistDownload(pl model.Playlist) string {
 	return job.ID
 }
 
+// TriggerChannelArtwork fetches a channel's artwork in the background,
+// e.g. right after the channel is registered, ahead of its first check.
+func (w *Worker) TriggerChannelArtwork(channel model.Channel) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		w.ensureChannelArtwork(ctx, channel)
+	}()
+}
+
+// ensureChannelArtwork downloads a channel's avatar and banner as
+// Jellyfin-recognised sidecar art in the channel's download folder:
+// poster.jpg and folder.jpg (primary image and folder preview, both
+// from the avatar) plus fanart.jpg (backdrop, from the banner). It
+// runs only while the poster is missing and never fails a sync.
+func (w *Worker) ensureChannelArtwork(ctx context.Context, ch model.Channel) {
+	dir, ok := ytdlp.JoinUnder(w.downloadsDir, ytdlp.SanitizeName(ch.Name))
+	if !ok {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(dir, "poster.jpg")); err == nil {
+		return // artwork already on disk
+	}
+	meta, err := w.src.ChannelMetadata(ctx, ytdlp.ChannelFeedURL(ch.URL))
+	if err != nil {
+		w.log.Warn("channel artwork: metadata", "channel", ch.Name, "err", err)
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		w.log.Warn("channel artwork: mkdir", "channel", ch.Name, "err", err)
+		return
+	}
+	w.saveImage(ctx, filepath.Join(dir, "poster.jpg"), meta.AvatarURL(),
+		"avatar", ch.Name)
+	w.saveImage(ctx, filepath.Join(dir, "fanart.jpg"), meta.BannerURL(),
+		"banner", ch.Name)
+	// folder.jpg mirrors the poster: Jellyfin uses it as the folder
+	// preview image in folder views.
+	if data, err := os.ReadFile(filepath.Join(dir, "poster.jpg")); err == nil {
+		if err := os.WriteFile(filepath.Join(dir, "folder.jpg"), data, 0o644); err != nil {
+			w.log.Warn("channel artwork: write folder.jpg",
+				"channel", ch.Name, "err", err)
+		}
+	}
+}
+
+// saveImage fetches url (when non-empty) and writes it to path.
+func (w *Worker) saveImage(ctx context.Context, path, url, kind, channel string) {
+	if url == "" {
+		return
+	}
+	data, err := w.src.FetchImage(ctx, url)
+	if err != nil {
+		w.log.Warn("channel artwork: "+kind, "channel", channel, "err", err)
+		return
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		w.log.Warn("channel artwork: write "+kind, "channel", channel, "err", err)
+	}
+}
+
+// writeVideoPoster saves the video's YouTube thumbnail as
+// <name>-poster.<ext> beside the media file: the sidecar name Jellyfin
+// recognises for loose video files. Best-effort: failures are logged
+// and never affect an already-completed download.
+// absPath is the media file's full base name without extension.
+func (w *Worker) writeVideoPoster(ctx context.Context, v model.Video, absPath string) {
+	base := absPath
+	for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+		if _, err := os.Stat(base + "-poster" + ext); err == nil {
+			return // poster already on disk
+		}
+	}
+	meta, err := w.src.VideoMetadata(ctx, "https://www.youtube.com/watch?v="+v.YtID)
+	if err != nil {
+		w.log.Warn("poster: metadata", "video", v.YtID, "err", err)
+		return
+	}
+	imgURL := ytdlp.PickVideoThumbnail(meta.Thumbnails)
+	if imgURL == "" {
+		return
+	}
+	data, err := w.src.FetchImage(ctx, imgURL)
+	if err != nil {
+		w.log.Warn("poster: fetch", "video", v.YtID, "err", err)
+		return
+	}
+	ext := strings.ToLower(path.Ext(strings.SplitN(imgURL, "?", 2)[0]))
+	switch ext {
+	case ".jpg", ".jpeg", ".png", ".webp":
+	default:
+		ext = ".jpg"
+	}
+	if err := os.WriteFile(base+"-poster"+ext, data, 0o644); err != nil {
+		w.log.Warn("poster: write", "video", v.YtID, "err", err)
+		return
+	}
+	w.log.Info("poster saved", "video", v.Title)
+}
+
 // syncChannel enumerates the channel and queues videos not yet known.
 // dateAfter, when set, requires a full metadata fetch per candidate to
 // read upload_date; periodic checks pass "" and skip those fetches.
@@ -211,6 +314,10 @@ func (w *Worker) TriggerPlaylistDownload(pl model.Playlist) string {
 // registered playlists are synced separately.
 func (w *Worker) syncChannel(ctx context.Context, ch model.Channel,
 	dateAfter, jobID string) {
+
+	// Artwork is best-effort and self-gating (skipped once poster.jpg
+	// exists), so it is safe to attempt on every check.
+	w.ensureChannelArtwork(ctx, ch)
 
 	if ch.PlaylistsOnly {
 		// Periodic checks record no job for the skip; a manual trigger
@@ -549,6 +656,7 @@ func (w *Worker) executeDownload(ctx context.Context, v model.Video) {
 		model.StatusDone, filePath, nowUTC(), v.ID); err != nil {
 		w.log.Error("mark done", "video", v.YtID, "err", err)
 	}
+	w.writeVideoPoster(ctx, v, absPath)
 	w.log.Info("download complete", "video", v.Title, "path", filePath)
 }
 
