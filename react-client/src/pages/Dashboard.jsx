@@ -53,13 +53,18 @@ export default function Dashboard() {
       <div className="grid auto-rows-[minmax(120px,auto)] grid-cols-1 gap-5 md:grid-cols-4">
         <StatTile label="Channels" value={stats.channels} to="/channels" />
         <StatTile label="Playlists" value={stats.playlists} to="/channels" />
-        <StatTile label="Videos" value={stats.videos} accent to="/history" />
+        <StatTile label="Videos" value={stats.videos} to="/history" />
         <StatTile label="Storage" value={formatBytes(stats.storage_bytes)} />
 
         <StatTile label="Done" value={stats.done} to="/history" />
         <StatTile label="Queued" value={stats.queued} to="/queue" />
         <StatTile label="Downloading" value={stats.downloading} to="/queue" />
-        <StatTile label="Failed" value={stats.failed} accent to="/history" />
+        <StatTile
+          label="Failed"
+          value={stats.failed}
+          accent={stats.failed > 0}
+          to="/history"
+        />
 
         <Card className="md:col-span-2 md:row-span-2" accent>
           <p className="label-caps mb-3">Recent jobs</p>

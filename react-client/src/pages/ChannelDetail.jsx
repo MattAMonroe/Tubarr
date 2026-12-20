@@ -118,7 +118,7 @@ export default function ChannelDetail() {
           <p className="label-caps">Videos</p>
           <p className="mt-2 text-xl font-extrabold">{channel.video_count}</p>
         </Card>
-        <Card accent>
+        <Card>
           <p className="label-caps">Downloaded</p>
           <p className="mt-2 text-xl font-extrabold">{channel.done_count}</p>
         </Card>
